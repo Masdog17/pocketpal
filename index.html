@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#12805c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PocketPal">
+<title>PocketPal</title>
+<meta name="claude:search" content="PocketPal is a kid-friendly money manager and pretend bank for tracking savings, and spending jars. Record purchases, plan allowance, build savings goals, earn badges, and ask a spending coach before buying. Clean white and green banking-app look.">
+<style>
+:root{--g:#12805c;--gd:#0c5c42;--gl:#e6f4ee;--bg:#f3f5f4;--card:#fff;--ink:#15211d;--mut:#62706b;--line:#e3e8e6;--warn:#9a6200;--bad:#b3372f;color-scheme:light}
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent}
+h1{font-size:1.35rem}h2{font-size:1.05rem;margin-bottom:8px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#app{max-width:560px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom));min-height:100vh}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px}
+.hero{background:linear-gradient(135deg,var(--g),var(--gd));color:#fff;border:0}
+.big{font-size:2.6rem;font-weight:700;letter-spacing:-1px;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.grid .card{margin:0}.num{font-size:1.3rem;font-weight:700;font-variant-numeric:tabular-nums}
+.mut{color:var(--mut);font-size:.875rem}.hero .mut{color:#d5efe4}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.item{padding:10px 0;border-top:1px solid var(--line)}.item:first-of-type{border-top:0}
+.item>div:first-child{min-width:0;overflow-wrap:anywhere}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:11px 16px;background:var(--g);color:#fff;cursor:pointer;transition:transform .1s}
+button:active{transform:scale(.97)}button.sec{background:var(--gl);color:var(--gd)}
+button.link{background:none;color:var(--g);padding:4px}button.wide{width:100%;margin-top:8px}
+button:disabled{opacity:.45}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.btns button{flex:1;padding:11px 6px}
+.bar{height:10px;background:var(--line);border-radius:9px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--g);border-radius:9px;transition:width .5s}
+label{display:block;font-size:.875rem;font-weight:600;margin:10px 0 4px}
+input,select{font:inherit;width:100%;padding:11px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--g);outline-offset:1px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;max-width:112px;background:none;color:var(--mut);font-size:.72rem;padding:4px 0;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button[aria-current]{color:var(--g)}
+svg.ic{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tag{font-size:.72rem;font-weight:700;background:var(--gl);color:var(--gd);padding:2px 8px;border-radius:9px}
+.verdict{font-size:1.25rem;font-weight:700}ul{padding-left:18px;margin:8px 0}li{margin-bottom:6px}
+.badges{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.badge{border:1px solid var(--line);border-radius:14px;padding:10px;opacity:.55}.badge.on{opacity:1;background:var(--gl);border-color:var(--g)}
+dialog{border:0;border-radius:20px;padding:20px;width:min(92vw,420px);max-height:90vh;overflow:auto;margin:auto;color:var(--ink)}
+dialog::backdrop{background:#0b1f1880}
+.err{color:var(--bad);font-size:.875rem;margin-top:8px;font-weight:600}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;max-width:90vw;z-index:9;display:none;text-align:center}
+.conf{position:fixed;top:-10px;width:8px;height:12px;border-radius:2px;pointer-events:none;animation:fall 1.8s ease-in forwards;z-index:10}
+@keyframes fall{to{transform:translateY(105vh) rotate(540deg)}}
+</style>
+<div id="app"></div><nav id="nav" hidden></nav><dialog id="dlg"></dialog><div id="toast" role="status"></div>
+<script id="logic">
+const JARS=['savings','spending'];
+const JN={savings:'Savings',spending:'Spending'};
+/* older saves had Giving and Investing jars: fold them into Savings */
+function tidy(S){S.profiles.forEach(p=>{['giving','investing'].forEach(o=>{p.jars.savings+=p.jars[o]||0;delete p.jars[o];const a=p.allowance.pct;a.savings+=a[o]||0;delete a[o];
+ p.tx.forEach(t=>{if(t.from===o)t.from='savings';if(t.parts&&o in t.parts){t.parts.savings=(t.parts.savings||0)+t.parts[o];delete t.parts[o]}})});delete p.badges.give});return S}
+const CATS=['Games','Toys','Food','Clothes','Sports','Books','School','Other'];
+const uid=()=>Math.random().toString(36).slice(2,10);
+const money=c=>(c<0?'-':'')+'$'+(Math.abs(c)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+function cents(s){s=String(s).trim().replace(/^\$/,'').replace(/,/g,'');if(!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(s))return NaN;const c=Math.round(parseFloat(s)*100);return c<=100000000?c:NaN}
+const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const pd=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d,12)};
+const today=()=>ymd(new Date());
+const addDays=(s,n)=>{const d=pd(s);d.setDate(d.getDate()+n);return ymd(d)};
+const daysAgo=s=>Math.round((pd(today())-pd(s))/864e5);
+const total=p=>JARS.reduce((a,j)=>a+p.jars[j],0);
+const earmarked=p=>p.goals.filter(g=>!g.bought).reduce((a,g)=>a+g.saved,0);
+/* split cents by whole percentages so the parts always add up exactly */
+function split(amt,pct){const raw=JARS.map(j=>amt*pct[j]/100),out=raw.map(Math.floor);let left=amt-out.reduce((a,b)=>a+b,0);
+ raw.map((r,i)=>[r-out[i],i]).sort((a,b)=>b[0]-a[0]).forEach(([,i])=>{if(left>0&&pct[JARS[i]]>0){out[i]++;left--}});
+ return Object.fromEntries(JARS.map((j,i)=>[j,out[i]]))}
+const fail=m=>{throw new Error(m)};
+const need=(c,label='amount')=>{if(!(c>0))fail('Enter a valid '+label+', like 5 or 5.50.')};
+function log(p,t){p.tx.push({id:uid(),date:today(),at:Date.now(),...t})}
+function newProfile(name,start,pct){const p={id:uid(),name,jars:split(start,pct),goals:[],tx:[],requests:[],badges:{},waits:0,
+ allowance:{amt:0,freq:'weekly',days:10,next:today(),pct:{...pct}}};
+ if(start)log(p,{type:'add',amt:start,name:'Starting money',split:{...p.jars}});return p}
+function addMoney(p,amt,name,type='add'){need(amt);const s=split(amt,p.allowance.pct);JARS.forEach(j=>p.jars[j]+=s[j]);log(p,{type,amt,name,split:s,verified:false});return s}
+function period(a){return a.freq==='weekly'?7:a.freq==='biweekly'?14:a.freq==='custom'?a.days:0}
+function nextPay(a,from){if(a.freq!=='monthly')return addDays(from,period(a));const d=pd(from),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+1);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return ymd(d)}
+function payday(p){const a=p.allowance;need(a.amt,'allowance amount');addMoney(p,a.amt,'Allowance','allowance');a.next=nextPay(a,a.next>today()?a.next:today())}
+/* already-bought items: use Spending first, then other money, goal money last */
+function takeFor(p,price){const parts={},cuts=[];let left=price;
+ const take=(j,max)=>{const x=Math.min(left,max);if(x>0){p.jars[j]-=x;parts[j]=(parts[j]||0)+x;left-=x}return Math.max(x,0)};
+ take('spending',p.jars.spending);take('savings',p.jars.savings-earmarked(p));
+ p.goals.filter(g=>!g.bought).forEach(g=>{const x=take('savings',g.saved);if(x){g.saved-=x;cuts.push({id:g.id,amt:x})}});
+ return{parts,cuts}}
+const tooMuch=p=>'That is more than all your money ('+money(total(p))+'). Check the price, or add money first.';
+function purchase(p,{name,price,date,cat,want}){name=name.trim();if(!name)fail('What did you buy?');need(price,'price');
+ if(!date||date>today())fail('Pick today or an earlier date.');
+ if(price>total(p))fail(tooMuch(p));
+ const{parts,cuts}=takeFor(p,price);log(p,{type:'purchase',amt:price,name,date,cat,want,parts,cuts})}
+function undoTx(p,id){const i=p.tx.findIndex(t=>t.id===id),t=p.tx[i];if(!t||!['purchase','gift'].includes(t.type))fail('That entry cannot be removed.');
+ if(t.parts){for(const j in t.parts)p.jars[j]+=t.parts[j];t.cuts.forEach(c=>{const g=p.goals.find(g=>g.id===c.id&&!g.bought);if(g)g.saved=Math.min(g.target,g.saved+c.amt)})}else p.jars[t.from]+=t.amt;const g=t.goalId&&p.goals.find(g=>g.id===t.goalId);if(g){g.bought=false;g.saved=t.amt}p.tx.splice(i,1)}
+function keepGoals(p,savings){if(savings<earmarked(p))fail(money(earmarked(p))+' of savings belongs to goals. Take some out of a goal first.')}
+function move(p,from,to,amt){need(amt);if(from===to)fail('Pick two different jars.');if(amt>p.jars[from])fail(JN[from]+' only has '+money(p.jars[from])+'.');
+ if(from==='savings')keepGoals(p,p.jars.savings-amt);p.jars[from]-=amt;p.jars[to]+=amt;log(p,{type:'move',amt,name:JN[from]+' → '+JN[to]})}
+function resplit(p,v){if(JARS.some(j=>!(v[j]>=0)))fail('Every jar needs a number (0 is fine).');const s=JARS.reduce((a,j)=>a+v[j],0);
+ if(s!==total(p))fail('Jars must add up to '+money(total(p))+'. Right now they add up to '+money(s)+'.');keepGoals(p,v.savings);p.jars={...v};log(p,{type:'move',amt:s,name:'Re-split jars'})}
+function fundGoal(p,g,amt,from){need(amt);const left=g.target-g.saved;if(amt>left)fail('This goal only needs '+money(left)+' more.');
+ if(from==='spending'){if(amt>p.jars.spending)fail('Spending only has '+money(p.jars.spending)+'.');move(p,'spending','savings',amt)}
+ else if(amt>p.jars.savings-earmarked(p))fail('You have '+money(p.jars.savings-earmarked(p))+' of savings not already in a goal.');
+ g.saved+=amt}
+function buyGoal(p,g){if(g.saved<g.target)fail('Keep going, this goal is not full yet.');p.jars.savings-=g.saved;g.bought=true;
+ log(p,{type:'purchase',amt:g.saved,name:g.name,cat:'Other',want:true,from:'savings',goalId:g.id})}
+const buys=(p,days)=>p.tx.filter(t=>t.type==='purchase'&&!t.goalId&&daysAgo(t.date)<days);
+const sum=a=>a.reduce((s,t)=>s+t.amt,0);
+function coach(p,name,price,want){need(price,'price');if(!name.trim())fail('What are you thinking of buying?');
+ const have=p.jars.spending,left=have-price,why=[];let level; /* 0 affordable, 1 consider waiting, 2 save longer, 3 not now */
+ const a=p.allowance,perPay=split(a.amt,a.pct).spending;
+ if(left<0){const n=perPay?Math.ceil(-left/perPay):0;level=n&&n<=4?2:3;
+  why.push(`It costs ${money(price)}, but your spending money is ${money(have)}. You are ${money(-left)} short.`);
+  why.push(n?`At about ${money(perPay)} of spending money per allowance, you could cover it after ${n} payment${n>1?'s':''}, if you don't spend in the meantime.`:'Set up your allowance to see how long saving for it would take.');
+ }else{const r=price/have,pc=Math.round(r*100);
+  level=want?(r<=.4?0:r<=.95?1:2):(r<=.9?0:1);
+  why.push(`It uses ${pc}% of your spending money and leaves you ${money(left)}.`);
+  why.push(want?'You marked it as a want, so it is OK to take your time.':'You marked it as a need, so it matters more. Check with a grown-up that it really is one.');
+  const recent=sum(buys(p,14)),wants=sum(buys(p,14).filter(t=>t.want));
+  if(recent){why.push(`You spent ${money(recent)} in the last 14 days${wants?', including '+money(wants)+' on wants':''}.`);if(want&&level<2&&wants>=have)level++}}
+ const g=p.goals.find(g=>!g.bought&&g.saved<g.target);
+ if(g&&want){const gap=g.target-g.saved;why.push(price>=gap?`This money could finish your “${g.name}” goal, which needs ${money(gap)}.`:`Putting this money toward “${g.name}” instead would move it ${Math.round(price/g.target*100)}% closer.`)}
+ const title=['Looks affordable','Consider waiting','Save a little longer','Not recommended right now'][level];
+ const tip=['Still ask yourself: will I be glad I bought this next week?','Try waiting 3 days. If you still want it just as much, check again.','A savings goal can help you get there step by step.','That is OK. Big things take time. Start a goal and watch it grow.'][level];
+ return{level,title,why,tip,left}}
+const weekNo=s=>{const d=pd(s);d.setDate(d.getDate()-(d.getDay()+6)%7);return Math.round(d/6048e5)};
+function savedWeeks(p){const w=[...new Set(p.tx.filter(t=>t.split&&t.split.savings>0||t.type==='move'&&t.name.endsWith('→ Savings')).map(t=>weekNo(t.date)))].sort((a,b)=>a-b);
+ let run=0,best=0;w.forEach((x,i)=>{run=i&&x===w[i-1]+1?run+1:1;best=Math.max(best,run)});return best}
+const BADGES=[['goal1','First Savings Goal','Create a goal',p=>p.goals.length>0],
+['s50','First $50 Saved','Have $50 in Savings',p=>p.jars.savings>=5000],
+['reach','Goal Reached','Fill up a goal',p=>p.goals.some(g=>g.saved>=g.target)],
+['w4','Four-Week Saver','Add to savings 4 weeks in a row',p=>savedWeeks(p)>=4],
+['smart','Smart Spender','Choose to wait after asking the coach',p=>p.waits>0]];
+function award(p){const n=BADGES.filter(([id,,,t])=>!p.badges[id]&&t(p));n.forEach(([id])=>p.badges[id]=today());return n.map(b=>b[1])}
+</script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEY='pocketpal.v1',blank=()=>({v:1,updatedAt:0,active:null,profiles:[],pin:null,limit:0});
+let S=blank(),tab='home',unlocked=false,result=null,cloud=null,cloudState='loading';
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.v===1)S=tidy(x)}catch(e){}
+const P=()=>S.profiles.find(p=>p.id===S.active)||S.profiles[0];
+let chain=Promise.resolve();
+function push(){if(!cloud)return;const copy=JSON.parse(JSON.stringify(S));chain=chain.then(()=>cloud.set(copy)).then(()=>setCloud('on'),()=>setCloud('error'))}
+let localOK=true;
+function save(){S.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){localOK=false}push()}
+function setCloud(s){cloudState=s;const el=$('#sync');if(el)el.textContent=syncText()}
+const syncText=()=>cloudState==='on'?'Saved privately to your account and this device.':cloudState==='loading'?'Checking for saved data…':cloudState==='error'?'Cloud save failed. '+(localOK?'Saved on this device.':'This device cannot save either.'):localOK?'Saved on this device only.':'This browser is blocking saves. Data will be lost when you close it.';
+(async()=>{try{if(!window.claude)throw 0;const[db,user]=await Promise.all([claude.use('db'),claude.use('user')]);const id=user&&await user.id();if(!db||!id)throw 0;
+ const ref=db.collection('data/users/'+id).doc('state'),snap=await ref.get(),d=snap.exists&&snap.data();cloud=ref;cloudState='on';
+ if(d&&d.v===1&&d.updatedAt>S.updatedAt){S=tidy(JSON.parse(JSON.stringify(d)));try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}$('#dlg').close();render()}
+ else if(S.updatedAt)push();setCloud('on')}catch(e){setCloud('off')}})();
+
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',3000)}
+function confetti(){for(let i=0;i<40;i++){const e=document.createElement('i');e.className='conf';e.style.cssText=`left:${Math.random()*100}%;background:${['#12805c','#4cc38a','#f2b84b','#0c5c42'][i%4]};animation-delay:${Math.random()*.5}s`;document.body.append(e);setTimeout(()=>e.remove(),2500)}}
+/* run a change: all-or-nothing, then save, redraw, celebrate */
+function act(fn,msg){const before=JSON.stringify(S);try{fn()}catch(e){S=JSON.parse(before);toast(e.message);return false}
+ const got=P()?award(P()):[];save();render();if(got.length){confetti();toast('Badge earned: '+got.join(', '))}else if(msg)toast(msg);return true}
+function form(title,body,ok,onOk){const d=$('#dlg');d.innerHTML=`<form><h2>${title}</h2>${body}<p class="err" role="alert"></p><div class="btns"><button type="button" class="sec" data-x>Cancel</button><button>${ok}</button></div></form>`;
+ d.querySelector('[data-x]').onclick=()=>d.close();
+ d.querySelector('form').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),before=JSON.stringify(S);let msg;
+  try{msg=onOk(f)}catch(x){S=JSON.parse(before);d.querySelector('.err').textContent=x.message;return}
+  if(msg===false)return;d.close();act(()=>{},msg)};
+ d.showModal()}
+const field=(n,l,v='',extra='')=>`<label for="f_${n}">${l}</label><input id="f_${n}" name="${n}" value="${esc(v)}" autocomplete="off" ${extra}>`;
+const amt=(n,l,v='')=>field(n,l,v,'inputmode="decimal" placeholder="0.00"');
+const select=(n,l,opts,v)=>`<label for="f_${n}">${l}</label><select id="f_${n}" name="${n}">${opts.map(([k,t])=>`<option value="${k}"${k==v?' selected':''}>${esc(t)}</option>`).join('')}</select>`;
+const plain=c=>(c/100).toFixed(2);
+const bar=x=>`<div class="bar" role="progressbar" aria-valuenow="${Math.round(x*100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100,x*100)}%"></i></div>`;
+const btn=(a,t,c='',id='')=>`<button type="button" class="${c}" data-a="${a}" data-id="${id}">${t}</button>`;
+const ICON={home:'<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>',buys:'<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6"/>',coach:'<path d="M4 4h16v12H9l-5 4zM9 10h.01M12 10h.01M15 10h.01"/>',goals:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',plan:'<path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4"/>'};
+const TABS=[['home','Home'],['buys','Purchases'],['coach','AI Coach'],['goals','Goals'],['plan','Allowance']];
+const nice=s=>pd(s).toLocaleDateString('en-US',{month:'short',day:'numeric'});
+const txRow=(t,del)=>{const out=t.type==='purchase'||t.type==='gift';return`<div class="item row"><div><b>${esc(t.name)}</b><div class="mut">${nice(t.date)}${t.cat?' · '+t.cat+' · '+(t.want?'Want':'Need'):''}${t.from==='savings'?' · from goal':''}${t.parts&&Object.keys(t.parts).some(j=>j!=='spending')?' · paid with '+Object.entries(t.parts).map(([j,v])=>money(v)+' '+JN[j]).join(', '):''}</div></div><div style="text-align:right;white-space:nowrap"><b>${out?'−':t.type==='move'?'':'+'}${money(t.amt)}</b>${del&&out?'<br>'+btn('undo','Remove','link',t.id):''}</div></div>`};
+const goalCard=(g,full)=>{const done=g.saved>=g.target;return`<div class="${full?'card':'item'}"><div class="row"><b>${esc(g.name)}</b><span class="tag">${g.bought?'Bought':done?'Reached!':Math.floor(g.saved/g.target*100)+'%'}</span></div>${bar(g.bought?1:g.saved/g.target)}<div class="mut">${g.bought?money(g.target)+' goal completed':money(g.saved)+' of '+money(g.target)+' · '+money(g.target-g.saved)+' to go'}</div>${full&&!g.bought?`<div class="btns">${done?btn('buyGoal','I bought it','',g.id):btn('fund','Add money','',g.id)}${g.saved?btn('unfund','Take out','sec',g.id):''}${btn('editGoal','Edit','sec',g.id)}</div>`:''}</div>`};
+
+const views={
+home(p){const t=total(p),recent=p.tx.filter(x=>x.type==='purchase').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,3),g=p.goals.filter(g=>!g.bought).slice(0,3);
+ return`<div class="card hero"><div class="mut">Total balance</div><div class="big">${money(t)}</div><div class="mut">${t?Math.round(p.jars.savings/t*100):0}% of your money is saved</div></div>
+<div class="grid"><div class="card"><div class="mut">Savings</div><div class="num">${money(p.jars.savings)}</div></div><div class="card"><div class="mut">To spend</div><div class="num">${money(p.jars.spending)}</div></div>
+</div>
+<div class="btns" style="margin:0 0 12px">${btn('addMoney','Add money')}${btn('move','Move','sec')}${btn('resplit','Re-split','sec')}</div>
+<div class="card"><h2>Thinking of buying something?</h2>${btn('go','Ask the AI Coach','wide','coach')}</div>
+<div class="card"><h2>Savings goals</h2>${g.map(x=>goalCard(x)).join('')||'<p class="mut">No goals yet.</p>'}${btn('go','See all goals','link','goals')}</div>
+<div class="card"><h2>Recent purchases</h2>${recent.map(x=>txRow(x)).join('')||'<p class="mut">Nothing bought yet.</p>'}</div>`},
+buys(p){const all=p.tx.filter(t=>t.type==='purchase'),m=today().slice(0,7);
+ const weeks=[5,4,3,2,1,0].map(i=>{const w=weekNo(today())-i;return{l:i?i+'w ago':'Now',v:sum(all.filter(t=>weekNo(t.date)===w))}}),max=Math.max(1,...weeks.map(w=>w.v));
+ const wants=sum(all.filter(t=>t.want)),tot=sum(all),cats=CATS.map(c=>[c,sum(all.filter(t=>t.cat===c))]).filter(c=>c[1]).sort((a,b)=>b[1]-a[1]);
+ const hist=p.tx.filter(t=>t.type!=='move').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at);
+ return`${btn('buy','+ Add purchase','wide')}<div class="grid" style="margin-top:12px"><div class="card"><div class="mut">This month</div><div class="num">${money(sum(all.filter(t=>t.date.startsWith(m))))}</div></div><div class="card"><div class="mut">All time</div><div class="num">${money(tot)}</div></div></div>
+<div class="card"><h2>Spending by week</h2><svg viewBox="0 0 312 140" width="100%" role="img" aria-label="${weeks.map(w=>w.l+' '+money(w.v)).join(', ')}">${weeks.map((w,i)=>{const h=w.v/max*90,x=i*52+10;return`<rect x="${x}" y="${110-h}" width="32" height="${Math.max(h,2)}" rx="5" fill="#12805c"/><text x="${x+16}" y="128" font-size="11" text-anchor="middle" fill="#62706b">${w.l}</text>${w.v?`<text x="${x+16}" y="${104-h}" font-size="10" text-anchor="middle" fill="#15211d">$${Math.round(w.v/100)}</text>`:''}`}).join('')}</svg>
+${tot?`<div class="row mut"><span>Needs ${money(tot-wants)}</span><span>Wants ${money(wants)}</span></div>${bar((tot-wants)/tot)}`:''}${cats.map(c=>`<div class="row mut"><span>${c[0]}</span><span>${money(c[1])}</span></div>`).join('')}</div>
+<div class="card"><h2>History</h2>${hist.map(x=>txRow(x,true)).join('')||'<p class="mut">Your purchases and money added will show up here.</p>'}</div>`},
+coach(p){const r=result;return`<div class="card"><h2>Should I buy it?</h2><p class="mut">You have ${money(p.jars.spending)} to spend.</p><form id="coachForm">${field('name','What do you want to buy?',r?.name,'maxlength="40"')}${amt('price','How much is it?',r?plain(r.price):'')}${select('want','Want or need?',[[1,'Want'],[0,'Need']],r?+r.want:1)}<button class="wide">Check it</button></form></div>
+${r?`<div class="card" aria-live="polite"><div class="verdict" style="color:var(${['--g','--warn','--warn','--bad'][r.level]})">${r.title}</div><ul>${r.why.map(w=>`<li>${esc(w)}</li>`).join('')}</ul><p><b>Tip:</b> ${r.tip}</p><div class="btns">${btn('wait',"I'll wait")}${r.price<=total(p)?btn('coachBuy','Buy it','sec'):''}${btn('coachGoal','Make it a goal','sec')}</div></div>`:''}
+<p class="mut">The coach follows simple money rules on your own numbers, right here in the app. It can't see prices in stores, and you make the final choice.</p>`},
+goals(p){return`${btn('newGoal','+ New goal','wide')}<p class="mut" style="margin:10px 0">Savings not in a goal yet: <b>${money(p.jars.savings-earmarked(p))}</b></p>${p.goals.map(g=>goalCard(g,true)).join('')||'<div class="card"><p>What are you saving for? A bike, a game, something special?</p></div>'}
+<div class="card"><h2>Badges · ${Object.keys(p.badges).length} of ${BADGES.length}</h2><div class="badges">${BADGES.map(([id,n,how])=>`<div class="badge${p.badges[id]?' on':''}"><b>${p.badges[id]?'★':'☆'} ${n}</b><div class="mut">${p.badges[id]?'Earned '+nice(p.badges[id]):how}</div></div>`).join('')}</div></div>`},
+plan(p){const a=p.allowance,s=split(a.amt,a.pct),d=-daysAgo(a.next);
+ return`<div class="card hero"><div class="mut">Your allowance</div><div class="big">${money(a.amt)}</div><div class="mut">${{weekly:'Every week',biweekly:'Every two weeks',monthly:'Every month',custom:'Every '+a.days+' days'}[a.freq]}${a.amt?' · next: '+nice(a.next)+(d<0?' (waiting)':d===0?' (today)':''):''}</div></div>
+${a.amt?btn('payday','I got paid: add '+money(a.amt),'wide'):''}${btn('editAllowance',a.amt?'Change plan':'Set up my allowance','wide sec')}
+<div class="card" style="margin-top:12px"><h2>How each payment splits</h2>${JARS.map(j=>`<div class="row"><span>${JN[j]} · ${a.pct[j]}%</span><b>${money(s[j])}</b></div>${bar(a.pct[j]/100)}`).join('')}<p class="mut">A good starting plan: 60% save, 40% spend. Change it to fit your goals.</p></div>`},
+parent(p){if(!unlocked)return`<div class="card"><h2>Grown-ups only</h2><p class="mut">${S.pin?'Enter your PIN.':'Create a 4-digit PIN to set up parent controls.'}</p>${btn('unlock',S.pin?'Enter PIN':'Create PIN','wide')}</div>`;
+ const pays=p.tx.filter(t=>(t.type==='allowance'||t.type==='add')&&t.verified===false).reverse();
+ return`<div class="card"><h2>Purchase requests</h2>${p.requests.map(r=>`<div class="item"><b>${esc(r.name)}</b> · ${money(r.price)}<div class="btns">${btn('approve','Approve','',r.id)}${btn('decline','Decline','sec',r.id)}</div></div>`).join('')||'<p class="mut">Nothing waiting.</p>'}
+<p class="mut">${S.limit?'Purchases of '+money(S.limit)+' or more need approval.':'Approval is off.'}</p>${btn('limit','Change approval rule','wide sec')}</div>
+<div class="card"><h2>Check payments</h2>${pays.map(t=>`<div class="item row"><div>${esc(t.name)} · ${money(t.amt)}<div class="mut">${nice(t.date)}</div></div>${btn('verify','Verify','sec',t.id)}</div>`).join('')||'<p class="mut">All payments are verified.</p>'}</div>
+<div class="card"><h2>${esc(p.name)}'s money</h2><p class="mut">${money(total(p))} total · ${money(sum(buys(p,30)))} spent in 30 days</p>${p.tx.filter(t=>t.type==='purchase'||t.type==='gift').slice(-5).reverse().map(t=>txRow(t)).join('')}
+${btn('adjust','Correct a balance','wide sec')}${btn('newGoal','Help set a goal','wide sec')}</div>${btn('lock','Lock parent area','wide')}`},
+settings(p){return`<div class="card"><h2>Who's using PocketPal?</h2>${S.profiles.map(x=>`<div class="item row"><b>${esc(x.name)}</b>${x.id===p.id?'<span class="tag">Active</span>':btn('switch','Switch','sec',x.id)}</div>`).join('')}${btn('newProfile','+ Add a kid','wide sec')}${btn('rename','Rename '+esc(p.name),'wide sec')}</div>
+<div class="card"><h2>Parent controls</h2>${btn('go','Open parent dashboard','wide','parent')}</div>
+<div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div>`}
+};
+function render(){const p=P(),app=$('#app'),nav=$('#nav');
+ if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form></div><p class="mut" id="sync">${syncText()}</p>`;return}
+ const title=Object.fromEntries(TABS)[tab]||{parent:'Parent dashboard',settings:'Settings'}[tab];
+ app.innerHTML=`<header><h1>${tab==='home'?'Hi, '+esc(p.name):title}</h1>${tab==='home'?btn('go','Settings','sec','settings'):tab==='parent'||tab==='settings'?btn('go','Done','sec','home'):''}</header>`+views[tab](p);
+ nav.hidden=false;nav.innerHTML=TABS.map(([k,l])=>`<button data-a="go" data-id="${k}"${k===tab?' aria-current="page"':''}><svg class="ic" viewBox="0 0 24 24">${ICON[k]}</svg>${l}</button>`).join('')}
+
+const PCT={savings:60,spending:40};
+function demo(){const p=newProfile('Sam',6000,PCT),d=n=>addDays(today(),-n);p.allowance.amt=2500;p.allowance.next=addDays(today(),3);
+ p.goals.push({id:uid(),name:'New bicycle',target:12000,saved:2500});
+ [['Comic book',600,9,'Books',true],['School folder',350,5,'School',false],['Ice cream',400,2,'Food',true]].forEach(([name,price,n,cat,want])=>purchase(p,{name,price,date:d(n),cat,want}));
+ S.profiles.push(p);S.active=p.id}
+/* a purchase at or above the parent's limit waits for approval */
+function buyOrAsk(p,b){if(S.limit&&b.price>=S.limit&&!unlocked){if(!b.name.trim())fail('What did you buy?');if(b.price>total(p))fail(tooMuch(p));if(b.date>today())fail('Pick today or an earlier date.');p.requests.push({id:uid(),...b});return'Sent to a parent to approve'}const over=b.price-p.jars.spending;purchase(p,b);return over>0?'Saved. '+money(over)+' came from your other money.':'Purchase saved'}
+const buyForm=(v={})=>form('Add a purchase',field('name','Item name',v.name,'maxlength="40"')+amt('price','Price',v.price?plain(v.price):'')+field('date','Date',today(),`type="date" max="${today()}"`)+select('cat','Category',CATS.map(c=>[c,c]),'Other')+select('want','Want or need?',[[1,'Want'],[0,'Need']],v.want===false?0:1),'Save',f=>{const msg=buyOrAsk(P(),{name:f.name,price:cents(f.price),date:f.date,cat:f.cat,want:f.want==='1'});result=null;return msg});
+function goalForm(g,v={}){form(g?'Edit goal':'New savings goal',field('name','Goal name',g?.name??v.name,'maxlength="30" placeholder="New bicycle"')+amt('target','Target price',g?plain(g.target):v.price?plain(v.price):'')+(g?'<label><input type="checkbox" name="del" style="width:auto"> Delete this goal (its money stays in Savings)</label>':''),'Save',f=>{const p=P();
+ if(g){const x=p.goals.find(x=>x.id===g.id);if(f.del){p.goals=p.goals.filter(y=>y!==x);return'Goal deleted'}}
+ const t=cents(f.target),name=f.name.trim();if(!name)fail('Give your goal a name.');need(t,'target price');
+ if(g){const x=p.goals.find(x=>x.id===g.id);x.name=name;x.target=t;x.saved=Math.min(x.saved,t)}else p.goals.push({id:uid(),name,target:t,saved:0});return'Goal saved'})}
+const jarOpts=()=>JARS.map(j=>[j,JN[j]+' ('+money(P().jars[j])+')']);
+const A={
+go(id){tab=id;if(id!=='parent'&&id!=='settings')unlocked=false;render();scrollTo(0,0)},
+demo(){act(demo,'Pretend data loaded')},
+addMoney(){form('Add money',amt('a','Amount')+field('n','Where is it from?','Gift','maxlength="30"')+'<p class="mut">It splits using your allowance percentages.</p>','Add',f=>{addMoney(P(),cents(f.a),f.n.trim()||'Money');return'Money added'})},
+move(){form('Move money',select('from','From',jarOpts(),'spending')+select('to','To',jarOpts(),'savings')+amt('a','Amount'),'Move',f=>{move(P(),f.from,f.to,cents(f.a));return'Moved'})},
+resplit(){form('Re-split your money',`<p class="mut">The jars must add up to ${money(total(P()))}.</p>`+JARS.map(j=>amt(j,JN[j],plain(P().jars[j]))).join(''),'Save',f=>{resplit(P(),Object.fromEntries(JARS.map(j=>[j,cents(f[j])])));return'Jars updated'})},
+buy(){buyForm()},
+undo(id){form('Remove this entry?','<p>The money goes back into the jar it came from.</p>','Remove',()=>{undoTx(P(),id);return'Removed'})},
+newGoal(){goalForm()},
+editGoal(id){goalForm(P().goals.find(g=>g.id===id))},
+fund(id){const g=P().goals.find(g=>g.id===id);form('Add to '+esc(g.name),select('from','Take it from',[['savings','Savings not in a goal ('+money(P().jars.savings-earmarked(P()))+')'],['spending','Spending ('+money(P().jars.spending)+')']],'savings')+amt('a','Amount'),'Add',f=>{fundGoal(P(),P().goals.find(g=>g.id===id),cents(f.a),f.from);return'Added to goal'})},
+unfund(id){const g=P().goals.find(g=>g.id===id);form('Take out of '+esc(g.name),amt('a','Amount')+'<p class="mut">It stays in your Savings jar.</p>','Take out',f=>{const x=P().goals.find(g=>g.id===id),c=cents(f.a);need(c);if(c>x.saved)fail('This goal has '+money(x.saved)+'.');x.saved-=c;return'Done'})},
+buyGoal(id){form('Did you buy it?','<p>This takes the goal money out of Savings and adds it to your purchases.</p>','Yes, I bought it',()=>{buyGoal(P(),P().goals.find(g=>g.id===id));confetti();return'You did it!'})},
+wait(){act(()=>{P().waits++;result=null},'Great thinking. Waiting is a money skill.')},
+coachBuy(){buyForm(result)},
+coachGoal(){goalForm(null,result)},
+payday(){const a=P().allowance;form('Got your allowance?',`<p>Add ${money(a.amt)} and split it into your jars.</p>`+(a.next>today()?`<p class="mut">Your next payment isn't due until ${nice(a.next)}.</p>`:''),'Add it',()=>{payday(P());return'Allowance added'})},
+editAllowance(){const a=P().allowance;form('Allowance plan',amt('a','How much each time?',a.amt?plain(a.amt):'')+select('freq','How often?',[['weekly','Weekly'],['biweekly','Every two weeks'],['monthly','Monthly'],['custom','Custom']],a.freq)+field('days','Days between payments (custom only)',a.days,'inputmode="numeric"')+field('next','Next payment date',a.next,'type="date"')+JARS.map(j=>field(j,JN[j]+' %',a.pct[j],'inputmode="numeric"')).join(''),'Save plan',f=>{const x=P().allowance,c=cents(f.a),pct=Object.fromEntries(JARS.map(j=>[j,/^\d+$/.test(f[j].trim())?+f[j]:NaN])),s=JARS.reduce((t,j)=>t+pct[j],0);need(c,'allowance amount');
+ if(s!==100)fail('Percentages must be whole numbers that add to 100'+(isNaN(s)?'.':'. They add to '+s+'.'));const days=+f.days;if(f.freq==='custom'&&!(Number.isInteger(days)&&days>=1&&days<=365))fail('Days must be from 1 to 365.');if(!f.next)fail('Pick a date.');
+ Object.assign(x,{amt:c,freq:f.freq,days:f.freq==='custom'?days:x.days,next:f.next,pct});return'Plan saved'})},
+unlock(){form(S.pin?'Enter PIN':'Create a PIN',field('pin','4-digit PIN','','type="password" inputmode="numeric" maxlength="4"'),'Continue',f=>{if(!/^\d{4}$/.test(f.pin))fail('Use 4 numbers.');if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S.pin=f.pin;unlocked=true;return''})},
+lock(){unlocked=false;A.go('home')},
+limit(){form('Approval rule',amt('a','Ask a parent for purchases of this much or more (0 = off)',plain(S.limit)),'Save',f=>{const c=cents(f.a);if(!(c>=0))fail('Enter an amount.');S.limit=c;return'Saved'})},
+approve(id){act(()=>{const p=P(),r=p.requests.find(r=>r.id===id);purchase(p,r);p.requests=p.requests.filter(x=>x!==r)},'Approved')},
+decline(id){act(()=>{P().requests=P().requests.filter(r=>r.id!==id)},'Declined')},
+verify(id){act(()=>{P().tx.find(t=>t.id===id).verified=true},'Verified')},
+adjust(){form('Correct a balance',select('j','Jar',jarOpts(),'spending')+amt('a','It should be'),'Save',f=>{const p=P(),c=cents(f.a);if(!(c>=0))fail('Enter an amount.');if(f.j==='savings')keepGoals(p,c);log(p,{type:'move',amt:c,name:'Parent set '+JN[f.j]});p.jars[f.j]=c;return'Balance corrected'})},
+switch(id){unlocked=false;act(()=>{S.active=id;result=null},'Switched')},
+newProfile(){form('Add a kid',field('name','Nickname','','maxlength="20"')+amt('a','Money they have now','0'),'Add',f=>{const n=f.name.trim(),c=cents(f.a);if(!n)fail('Add a nickname.');if(!(c>=0))fail('Enter an amount.');const p=newProfile(n,c,PCT);S.profiles.push(p);S.active=p.id;result=null;return'Profile added'})},
+rename(){form('Rename',field('name','Nickname',P().name,'maxlength="20"'),'Save',f=>{if(!f.name.trim())fail('Add a nickname.');P().name=f.name.trim();return'Saved'})},
+reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S=blank();tab='home';result=null;unlocked=false;return'Erased'})}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.id)});
+document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!=='coachForm')return;e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+ try{if(id==='start'){const n=f.name.trim(),c=cents(f.start);if(!n)fail('Add a nickname.');if(!(c>=0))fail('Enter how much you have (0 is fine).');act(()=>{const p=newProfile(n,c,PCT);S.profiles.push(p);S.active=p.id})}
+  else{const price=cents(f.price),want=f.want==='1';result={...coach(P(),f.name,price,want),name:f.name.trim(),price,want};render()}}
+ catch(x){const el=e.target.querySelector('.err');el?el.textContent=x.message:toast(x.message)}});
+render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
