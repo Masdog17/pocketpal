@@ -43,7 +43,8 @@ nav button{flex:1;max-width:112px;background:none;color:var(--mut);font-size:.72
 nav button[aria-current]{color:var(--g)}
 svg.ic{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tag{font-size:.72rem;font-weight:700;background:var(--gl);color:var(--gd);padding:2px 8px;border-radius:9px}
-.verdict{font-size:1.25rem;font-weight:700}ul{padding-left:18px;margin:8px 0}li{margin-bottom:6px}
+.verdict{font-size:1.25rem;font-weight:700}
+.warncard{background:#fdf6e3;border:1.5px solid #f2b84b;border-radius:18px;padding:16px;margin-bottom:12px}.warncard h2{color:#9a6200}ul{padding-left:18px;margin:8px 0}li{margin-bottom:6px}
 .badges{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .badge{border:1px solid var(--line);border-radius:14px;padding:10px;opacity:.55}.badge.on{opacity:1;background:var(--gl);border-color:var(--g)}
 dialog{border:0;border-radius:20px;padding:20px;width:min(92vw,420px);max-height:90vh;overflow:auto;margin:auto;color:var(--ink)}
@@ -143,6 +144,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KEY='pocketpal.v1',blank=()=>({v:1,updatedAt:0,active:null,profiles:[],pin:null,limit:0});
 let S=blank(),tab='home',unlocked=false,result=null,cloud=null,cloudState='loading';
+let warn=null;try{warn=JSON.parse(localStorage.getItem('pocketpal.warn'))}catch(e){}
 try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.v===1)S=tidy(x)}catch(e){}
 const P=()=>S.profiles.find(p=>p.id===S.active)||S.profiles[0];
 let chain=Promise.resolve();
@@ -181,7 +183,7 @@ const goalCard=(g,full)=>{const done=g.saved>=g.target;return`<div class="${full
 
 const views={
 home(p){const t=total(p),recent=p.tx.filter(x=>x.type==='purchase').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,3),g=p.goals.filter(g=>!g.bought).slice(0,3);
- return`<div class="card hero"><div class="mut">Total balance</div><div class="big">${money(t)}</div><div class="mut">${t?Math.round(p.jars.savings/t*100):0}% of your money is saved</div></div>
+ return`${warn?`<div class="warncard" role="alert"><h2>⚠ That was a big purchase</h2><p><b>${esc(warn.name)}</b> · ${money(warn.price)} — ${esc(warn.title.toLowerCase())}.</p><ul>${warn.why.map(w=>`<li>${esc(w)}</li>`).join('')}</ul><p><b>Tip:</b> ${esc(warn.tip)}</p>${btn('dismissWarn','Got it','wide')}</div>`:''}<div class="card hero"><div class="mut">Total balance</div><div class="big">${money(t)}</div><div class="mut">${t?Math.round(p.jars.savings/t*100):0}% of your money is saved</div></div>
 <div class="grid"><div class="card"><div class="mut">Savings</div><div class="num">${money(p.jars.savings)}</div></div><div class="card"><div class="mut">To spend</div><div class="num">${money(p.jars.spending)}</div></div>
 </div>
 <div class="btns" style="margin:0 0 12px">${btn('addMoney','Add money')}${btn('move','Move','sec')}${btn('resplit','Re-split','sec')}</div>
@@ -214,7 +216,7 @@ parent(p){if(!unlocked)return`<div class="card"><h2>Grown-ups only</h2><p class=
 ${btn('adjust','Correct a balance','wide sec')}${btn('newGoal','Help set a goal','wide sec')}</div>${btn('lock','Lock parent area','wide')}`},
 settings(p){return`<div class="card"><h2>Who's using PocketPal?</h2>${S.profiles.map(x=>`<div class="item row"><b>${esc(x.name)}</b>${x.id===p.id?'<span class="tag">Active</span>':btn('switch','Switch','sec',x.id)}</div>`).join('')}${btn('newProfile','+ Add a kid','wide sec')}${btn('rename','Rename '+esc(p.name),'wide sec')}</div>
 <div class="card"><h2>Parent controls</h2>${btn('go','Open parent dashboard','wide','parent')}</div>
-<div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div>`}
+<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you in the app when a purchase uses a big chunk of your spending money. For a phone notification too, add PocketPal to your Home Screen, then turn this on.</p>${btn('alerts','Turn on notifications','wide sec')}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div>`}
 };
 function render(){const p=P(),app=$('#app'),nav=$('#nav');
  if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form></div><p class="mut" id="sync">${syncText()}</p>`;return}
@@ -257,6 +259,9 @@ editAllowance(){const a=P().allowance;form('Allowance plan',amt('a','How much ea
  Object.assign(x,{amt:c,freq:f.freq,days:f.freq==='custom'?days:x.days,next:f.next,pct});return'Plan saved'})},
 unlock(){form(S.pin?'Enter PIN':'Create a PIN',field('pin','4-digit PIN','','type="password" inputmode="numeric" maxlength="4"'),'Continue',f=>{if(!/^\d{4}$/.test(f.pin))fail('Use 4 numbers.');if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S.pin=f.pin;unlocked=true;return''})},
 lock(){unlocked=false;A.go('home')},
+dismissWarn(){warn=null;try{localStorage.removeItem('pocketpal.warn')}catch(e){}render()},
+alerts(){if(!('Notification' in window)){toast('Notifications need PocketPal on your Home Screen first');return}
+ Notification.requestPermission().then(r=>toast(r==='granted'?'Notifications on':'Notifications not allowed')).catch(()=>toast('Could not turn on notifications'))},
 limit(){form('Approval rule',amt('a','Ask a parent for purchases of this much or more (0 = off)',plain(S.limit)),'Save',f=>{const c=cents(f.a);if(!(c>=0))fail('Enter an amount.');S.limit=c;return'Saved'})},
 approve(id){act(()=>{const p=P(),r=p.requests.find(r=>r.id===id);purchase(p,r);p.requests=p.requests.filter(x=>x!==r)},'Approved')},
 decline(id){act(()=>{P().requests=P().requests.filter(r=>r.id!==id)},'Declined')},
@@ -280,8 +285,15 @@ document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!
  const sig=name+'|'+price;let last={};try{last=JSON.parse(localStorage.getItem('pocketpal.auto')||'{}')}catch(e){}
  if(last.sig===sig&&Date.now()-last.at<60000)return;
  try{localStorage.setItem('pocketpal.auto',JSON.stringify({sig,at:Date.now()}))}catch(e){}
- let msg='';const ok=act(()=>{msg=buyOrAsk(P(),{name,price,date:today(),cat:CATS.includes(q.get('cat'))?q.get('cat'):'Other',want:q.get('want')!=='0'})});
- if(ok)toast(msg==='Sent to a parent to approve'?msg:'Auto-added: '+name+' \u2212'+money(price))})();
+ const want=q.get('want')!=='0';let v=null;try{v=coach(P(),name,price,want)}catch(e){}
+ let msg='';const ok=act(()=>{msg=buyOrAsk(P(),{name,price,date:today(),cat:CATS.includes(q.get('cat'))?q.get('cat'):'Other',want})});
+ if(!ok)return;
+ if(msg==='Sent to a parent to approve'){toast(msg);return}
+ if(v&&v.level>=1){warn={name,price,title:v.title,why:v.why,tip:v.tip,at:Date.now()};
+  try{localStorage.setItem('pocketpal.warn',JSON.stringify(warn))}catch(e){}
+  render();toast('⚠ Big purchase: '+name+' \u2212'+money(price));
+  if('Notification' in window&&Notification.permission==='granted'){try{new Notification('PocketPal: big purchase',{body:name+' cost '+money(price)+'. '+v.why[0]})}catch(e){}}}
+ else toast('Auto-added: '+name+' \u2212'+money(price))})();
 render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
