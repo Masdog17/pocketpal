@@ -272,6 +272,16 @@ document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!
  try{if(id==='start'){const n=f.name.trim(),c=cents(f.start);if(!n)fail('Add a nickname.');if(!(c>=0))fail('Enter how much you have (0 is fine).');act(()=>{const p=newProfile(n,c,PCT);S.profiles.push(p);S.active=p.id})}
   else{const price=cents(f.price),want=f.want==='1';result={...coach(P(),f.name,price,want),name:f.name.trim(),price,want};render()}}
  catch(x){const el=e.target.querySelector('.err');el?el.textContent=x.message:toast(x.message)}});
+/* Auto-add from an iPhone Shortcut: ?pay=5.00&name=Ice%20cream */
+(function(){const q=new URLSearchParams(location.search);if(!q.has('pay'))return;
+ history.replaceState(null,'',location.pathname);
+ const price=cents(q.get('pay')),name=(q.get('name')||'Apple Cash purchase').slice(0,40);
+ if(!P()||!(price>0))return;
+ const sig=name+'|'+price;let last={};try{last=JSON.parse(localStorage.getItem('pocketpal.auto')||'{}')}catch(e){}
+ if(last.sig===sig&&Date.now()-last.at<60000)return;
+ try{localStorage.setItem('pocketpal.auto',JSON.stringify({sig,at:Date.now()}))}catch(e){}
+ let msg='';const ok=act(()=>{msg=buyOrAsk(P(),{name,price,date:today(),cat:CATS.includes(q.get('cat'))?q.get('cat'):'Other',want:q.get('want')!=='0'})});
+ if(ok)toast(msg==='Sent to a parent to approve'?msg:'Auto-added: '+name+' \u2212'+money(price))})();
 render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
