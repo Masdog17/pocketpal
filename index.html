@@ -226,9 +226,9 @@ try{const w=JSON.parse(localStorage.getItem('pocketpal.warn'));
 let chain=Promise.resolve();
 function push(){if(!cloud)return;const copy=JSON.parse(JSON.stringify(S));chain=chain.then(()=>cloud.set(copy)).then(()=>setCloud('on'),()=>setCloud('error'))}
 let localOK=true;
-function save(){S.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){localOK=false}push()}
+function save(){S.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){localOK=false}push();accountChanged()}
 function setCloud(s){cloudState=s;const el=$('#sync');if(el)el.textContent=syncText()}
-const syncText=()=>cloudState==='on'?'Saved privately to your account and this device.':cloudState==='loading'?'Checking for saved data…':cloudState==='error'?'Cloud save failed. '+(localOK?'Saved on this device.':'This device cannot save either.'):localOK?'Saved on this device only.':'This browser is blocking saves. Data will be lost when you close it.';
+const syncText=()=>typeof acct!=='undefined'&&acct.session?(localOK?accountStatusText():'This browser is blocking saves. '+accountStatusText()):cloudState==='on'?'Saved privately to your account and this device.':cloudState==='loading'?'Checking for saved data…':cloudState==='error'?'Cloud save failed. '+(localOK?'Saved on this device.':'This device cannot save either.'):localOK?'Saved on this device only.':'This browser is blocking saves. Data will be lost when you close it.';
 (async()=>{try{if(!window.claude)throw 0;const[db,user]=await Promise.all([claude.use('db'),claude.use('user')]);const id=user&&await user.id();if(!db||!id)throw 0;
  const ref=db.collection('data/users/'+id).doc('state'),snap=await ref.get(),d=snap.exists&&snap.data();cloud=ref;cloudState='on';
  if(d&&d.v===1&&d.updatedAt>S.updatedAt){S=tidy(JSON.parse(JSON.stringify(d)));try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}$('#dlg').close();render()}
@@ -324,11 +324,11 @@ parent(p){if(!unlocked)return`<div class="card"><h2>Grown-ups only</h2><p class=
 <div class="card"><h2>${esc(p.name)}'s money</h2><p class="mut">${money(total(p))} total · ${money(sum(buys(p,30)))} spent in 30 days</p>${p.tx.filter(t=>t.type==='purchase'||t.type==='gift').slice(-5).reverse().map(t=>txRow(t)).join('')}
 ${btn('adjust','Correct a balance','wide sec')}${btn('newGoal','Help set a goal','wide sec')}</div>${btn('lock','Lock parent area','wide')}`},
 settings(p){return`<div class="card"><h2>Who's using PocketPal?</h2>${S.profiles.map(x=>`<div class="item row"><b>${esc(x.name)}</b>${x.id===p.id?'<span class="tag">Active</span>':btn('switch','Switch','sec',x.id)}</div>`).join('')}${btn('newProfile','+ Add a kid','wide sec')}${btn('rename','Rename '+esc(p.name),'wide sec')}</div>
-<div class="card"><h2>Parent controls</h2>${btn('go','Open parent dashboard','wide','parent')}</div>
+${accountCard()}<div class="card"><h2>Parent controls</h2>${btn('go','Open parent dashboard','wide','parent')}</div>
 ${relayCard(p)}${reminderSettings(p)}<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you when a purchase uses a big chunk of your spending money or costs more than you have to spend.</p>${alertState()}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div><div class="card"><h2>Backup</h2><p class="mut">Save a copy of every kid's money and history, or bring back a saved copy. Keep the file somewhere private.</p><div class="btns">${btn('exportBackup','Export backup','sec')}${btn('importBackup','Import backup','sec')}</div></div>`}
 };
 function render(){const p=P(),app=$('#app'),nav=$('#nav');
- if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form>${btn('importBackup','Import a backup','wide sec')}</div><p class="mut" id="sync">${syncText()}</p>`;return}
+ if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form>${btn('importBackup','Import a backup','wide sec')}${acct.session?accountCard():btn('accountIn','Sign in to an existing account','wide sec')}</div><p class="mut" id="sync">${syncText()}</p>`;return}
  const title=Object.fromEntries(TABS)[tab]||{parent:'Parent dashboard',settings:'Settings'}[tab];
  app.innerHTML=`<header><h1>${tab==='home'?'Hi, '+esc(p.name):title}</h1>${tab==='home'?btn('go','Settings','sec','settings'):tab==='parent'||tab==='settings'?btn('go','Done','sec','home'):''}</header>`+views[tab](p);
  nav.hidden=false;nav.innerHTML=TABS.map(([k,l])=>`<button data-a="go" data-id="${k}"${k===tab?' aria-current="page"':''}><svg class="ic" viewBox="0 0 24 24">${ICON[k]}</svg>${l}</button>`).join('')}
@@ -479,7 +479,7 @@ function saveRelayBatch(pair,entries){
   /* acknowledge only after the purchases and their ids are safely stored together */
   localStorage.setItem(KEY,JSON.stringify(S));localOK=true;
   const notes=deferredNotes;deferredNotes=null;notes.forEach(n=>notify(...n));
-  if(counts.saved||counts.request||counts.pending){push();relayRender()}
+  if(counts.saved||counts.request||counts.pending){push();accountChanged();relayRender()}
   return{ids,counts};
  }catch(e){deferredNotes=null;S=JSON.parse(before);warns=warnBefore;saveWarns();throw e}}
 
@@ -532,7 +532,278 @@ function reminderSettings(p){const r=p.reminder;
  <p class="mut">Reminders appear inside PocketPal when you open it. For a daily phone reminder, create a Time of Day automation in the iPhone Shortcuts app.</p>
  ${btn('reminderSet',r&&r.days?'Change reminder':'Turn on reminders','wide sec')}</div>`}
 
+/* Optional account: PocketPal works on this device without one. */
+const ACCOUNT_KEY='pocketpal.account';
+let acct={url:'',session:null};
+try{const x=JSON.parse(localStorage.getItem(ACCOUNT_KEY));if(x&&typeof x==='object')acct={url:typeof x.url==='string'?x.url:'',session:x.session||null}}catch(e){}
+let accountStatus='',accountBusy=null,accountAgain=false,accountTimer=null,accountWaiting=false,accountChanges=0;
+function saveAccount(){try{localStorage.setItem(ACCOUNT_KEY,JSON.stringify(acct));return true}catch(e){return false}}
+const accountServer=()=>acct.session?.url||acct.url||RELAY_DEFAULT||relay.pairs[0]?.url||'';
+const accountMessages={
+ taken:'That username is already taken. Try another one.',
+ login:'Wrong username or password.',
+ locked:'Too many wrong tries. Please wait 15 minutes and try again.',
+ slow_down:'Too many tries. Please wait a minute and try again.',
+ signed_out:'You were signed out. Please sign in again.',
+ too_large:'There is too much PocketPal data to sync.',
+ forbidden:'This website cannot use that server.',
+ bad_request:'The server could not use this data. Your data is still on this device.',
+ offline:'You are offline or the server cannot be reached. Your data is saved on this device.'
+};
+async function accountCall(url,step,body={},session=null){
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),20000);
+ try{
+  let r;
+  try{r=await fetch(url+'/api/account/'+step,{method:'POST',headers:{'Content-Type':'application/json',...(session?{Authorization:'Bearer '+session.name+'.'+session.token}:{})},
+   body:JSON.stringify(session?{...body,name:session.name}:body),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal})}
+  catch(e){throw Object.assign(new Error(accountMessages.offline),{code:'offline'})}
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok)throw Object.assign(new Error(accountMessages[data.code]||'The server could not complete this request. Try again later.'),{code:data.code||'other',status:r.status});
+  return data;
+ }finally{clearTimeout(timer)}
+}
+/* The password never leaves this device; only this slow-to-compute key is sent. */
+async function stretchPassword(name,password){
+ if(!window.crypto||!crypto.subtle)fail('Accounts need a secure connection. Open PocketPal using its https address.');
+ const bytes=s=>new TextEncoder().encode(s);
+ const key=await crypto.subtle.importKey('raw',bytes(password.normalize('NFKC')),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:bytes('pocketpal:'+name),iterations:600000},key,256);
+ return [...new Uint8Array(bits)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function accountStatusText(){
+ if(!acct.session)return accountStatus;
+ return accountStatus||(acct.session.dirty?'Changes waiting to sync.':'Saved to your account and this device.');
+}
+function accountCard(){
+ if(acct.session)return `<div class="card" id="accountCard"><h2>Account</h2><p>Signed in as <b>${esc(acct.session.name)}</b></p>
+ <p class="mut" id="accountStatus" role="status">${esc(accountStatusText())}</p>
+ <p class="mut">Server: ${esc(acct.session.url)}</p>
+ <div class="btns">${btn('accountSync','Sync now','sec')}${btn('accountOut','Sign out','sec')}</div>
+ ${btn('accountDelete','Delete account','wide sec')}</div>`;
+ return `<div class="card" id="accountCard"><h2>Account</h2><p class="mut">PocketPal works without an account. Create one to use the same data on another device.</p>
+ ${accountStatus?`<p class="mut" id="accountStatus" role="status">${esc(accountStatus)}</p>`:''}
+ <div class="btns">${btn('accountUp','Create account')}${btn('accountIn','Sign in','sec')}</div>
+ <p class="mut" style="margin-top:10px">Server: ${esc(accountServer()||'Not set yet')}</p>
+ ${btn('accountServer','Change server','link')}</div>`;
+}
+function updateAccountStatus(){
+ const el=$('#accountStatus');if(el)el.textContent=accountStatusText();
+ const sync=$('#sync');if(sync)sync.textContent=syncText();
+}
+function accountRender(){
+ if($('#dlg').open)return;
+ if(!P()){
+  const f=$('#start'),values=f?[...f.querySelectorAll('input')].map(x=>[x.name,x.value]):null;
+  render();
+  if(values&&$('#start'))values.forEach(([n,v])=>{const el=$('#start').elements[n];if(el)el.value=v});
+  return;
+ }
+ relayRender();
+}
+function accountChanged(){
+ if(!acct||!acct.session)return;
+ acct.session.dirty=true;accountChanges++;saveAccount();
+ clearTimeout(accountTimer);
+ accountTimer=setTimeout(()=>{accountTimer=null;syncAccount()},1200);
+ updateAccountStatus();
+}
+function readAccountData(data){
+ if(!data||typeof data!=='object')fail('The account sent data PocketPal could not read.');
+ return tidy(readBackup(JSON.stringify(data)));
+}
+function applyAccountData(data){
+ const next=readAccountData(data);
+ if(S.active&&next.profiles.some(p=>p.id===S.active))next.active=S.active;
+ try{localStorage.setItem(KEY,JSON.stringify(next))}catch(e){fail('This device could not save the synced data.')}
+ const pinChanged=S.pin!==next.pin;
+ S=next;localOK=true;result=null;
+ if(pinChanged)unlocked=false;
+ for(const id of Object.keys(warns))if(!S.profiles.some(p=>p.id===id))delete warns[id];
+ saveWarns();
+}
+const sameSession=s=>!!s&&!!acct.session&&acct.session.token===s.token&&acct.session.url===s.url;
+
+async function syncAccount(manual=false){
+ if(!acct.session)return;
+ clearTimeout(accountTimer);accountTimer=null;
+ if(accountBusy){accountAgain=true;return accountBusy}
+ const session=acct.session;
+ accountBusy=(async()=>{
+  try{
+   if($('#dlg').open){accountWaiting=true;return}
+   const send=session.dirty&&S.profiles.length>0;
+   const changes=accountChanges;
+   const body={rev:session.rev||0};
+   if(session.initial)body.initial=true;
+   if(send)body.data=JSON.parse(JSON.stringify(S));
+   accountStatus='Syncing…';updateAccountStatus();
+   const res=await accountCall(session.url,'sync',body,session);
+   if(!sameSession(session))return;
+   if(!Number.isSafeInteger(res.rev)||res.rev<0)fail('The server sent an unexpected answer.');
+   if(res.data){
+    if($('#dlg').open){accountWaiting=true;accountStatus='Changes waiting to sync.';return}
+    if(changes!==accountChanges){accountAgain=true;accountStatus='Changes waiting to sync.';return}
+    applyAccountData(res.data);
+    session.rev=res.rev;session.initial=false;session.dirty=false;
+    saveAccount();
+    accountStatus='Saved to your account and this device.';
+    accountRender();
+   }else if(res.accepted){
+    session.rev=res.rev;session.initial=false;session.dirty=changes!==accountChanges;
+    saveAccount();
+    accountStatus=session.dirty?'Changes waiting to sync.':'Saved to your account and this device.';
+    if(session.dirty)accountAgain=true;
+   }else{
+    session.rev=res.rev;
+    if(session.initial){
+     session.initial=false;
+     if(S.profiles.length){session.dirty=true;accountAgain=true}
+    }
+    saveAccount();
+    accountStatus=session.dirty?'Changes waiting to sync.':res.rev?'Saved to your account and this device.':'Signed in. Add a kid to start saving data.';
+   }
+   if(manual)toast('Sync finished');
+  }catch(e){
+   if(sameSession(session)){
+    if(e.code==='signed_out'){
+     acct.url=session.url;acct.session=null;saveAccount();
+     accountStatus=accountMessages.signed_out;accountRender();
+    }else accountStatus=e.message||'Could not sync. Your data is still on this device.';
+    if(manual)toast(accountStatus);
+   }
+  }finally{
+   accountBusy=null;updateAccountStatus();
+   if(accountAgain){accountAgain=false;if(acct.session)setTimeout(()=>syncAccount(),0)}
+  }
+ })();
+ return accountBusy;
+}
+
+function accountForm(mode){
+ const signup=mode==='signup',d=$('#dlg');
+ if(d.open)d.close();
+ const both=!signup&&S.profiles.length>0;
+ d.innerHTML=`<form id="accountForm"><h2>${signup?'Create an account':'Sign in'}</h2>
+ <p class="mut">${signup?'Use a nickname for your username. There is no email and no way to reset a forgotten password, so ask a grown-up to help remember it.':'Sign in to get your PocketPal data on this device.'}</p>
+ ${signup&&S.profiles.length?'<p class="mut">The data on this device will be saved to your new account.</p>':''}
+ ${both?'<p class="mut">If this device and your account both have data, PocketPal will keep the copy that was changed most recently.</p>':''}
+ ${field('username','Username','','autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" required')}
+ ${field('password','Password','','type="password" autocomplete="'+(signup?'new-password':'current-password')+'" required')}
+ ${signup?field('confirm','Type the password again','','type="password" autocomplete="new-password" required')+'<p class="mut">Use at least 8 characters.</p>':''}
+ ${field('server','Server address',accountServer(),'type="url" inputmode="url" placeholder="https://…" required')}
+ <p class="mut" style="margin-top:8px">Your PocketPal data, including your parent PIN and settings, is stored on this server so your other devices can get it.</p>
+ <p class="err" role="alert"></p>
+ <div class="btns"><button type="button" class="sec" data-account-cancel>Cancel</button><button>${signup?'Create account':'Sign in'}</button></div></form>`;
+ const f=d.querySelector('form');
+ d.querySelector('[data-account-cancel]').onclick=()=>d.close();
+ f.onsubmit=async e=>{
+  e.preventDefault();
+  const submit=f.querySelector('button:not([type])'),err=f.querySelector('.err');
+  if(submit.disabled)return;
+  const v=Object.fromEntries(new FormData(f));
+  submit.disabled=true;err.textContent='';
+  try{
+   const name=String(v.username||'').trim().toLowerCase(),password=String(v.password||'');
+   if(!/^[a-z0-9_-]{3,30}$/.test(name))fail('Use 3 to 30 letters, numbers, - or _ for your username.');
+   if(!password)fail('Enter your password.');
+   if(signup&&password.length<8)fail('Use at least 8 characters for your password.');
+   if(signup&&password!==v.confirm)fail('The passwords are not the same.');
+   const url=relayAddress(v.server);
+   const key=await stretchPassword(name,password);
+   const body={name,key};
+   const sent=JSON.stringify(S),changes=accountChanges;
+   if(signup&&S.profiles.length)body.data=readAccountData(JSON.parse(sent));
+   const res=await accountCall(url,signup?'signup':'signin',body);
+   if(typeof res.token!=='string')fail('The server sent an unexpected answer.');
+   const session={name,token:res.token,url,rev:signup&&body.data?1:0,dirty:signup?changes!==accountChanges:S.profiles.length>0,initial:!signup};
+   acct={url,session};
+   if(!saveAccount()){acct={url,session:null};accountCall(url,'signout',{},session).catch(()=>{});fail('This device could not save your sign-in.')}
+   accountStatus='';
+   if(d.open)d.close();
+   tab='home';unlocked=false;result=null;
+   render();
+   await syncAccount();
+   toast(signup?'Account created':'Signed in');
+  }catch(x){
+   if(f.isConnected)err.textContent=x.message||'Could not sign in.';else toast(x.message||'Could not sign in.');
+  }finally{submit.disabled=false}
+ };
+ d.showModal();
+}
+
+function clearAccountSession(){
+ clearTimeout(accountTimer);accountTimer=null;accountAgain=false;accountWaiting=false;
+ if(acct.session)acct.url=acct.session.url;
+ acct.session=null;accountStatus='';saveAccount();
+}
+function accountOutForm(){
+ const d=$('#dlg');if(d.open)d.close();
+ d.innerHTML=`<form><h2>Sign out?</h2><p class="mut">Your account data stays saved online.</p>
+ ${acct.session&&acct.session.dirty?'<p class="err">Some changes on this device have not synced yet.</p>':''}
+ <label><input type="checkbox" name="remove" style="width:auto"> Also remove PocketPal data from this device</label>
+ <p class="err" role="alert"></p>
+ <div class="btns"><button type="button" class="sec" data-account-cancel>Cancel</button><button>Sign out</button></div></form>`;
+ d.querySelector('[data-account-cancel]').onclick=()=>d.close();
+ d.querySelector('form').onsubmit=async e=>{
+  e.preventDefault();
+  const f=e.target,remove=!!f.elements.remove.checked,session=acct.session;
+  if(!session){d.close();return}
+  const submit=f.querySelector('button:not([type])');submit.disabled=true;
+  try{
+   if(remove){localStorage.setItem(KEY,JSON.stringify(blank()))}
+   clearAccountSession();
+   if(remove){
+    S=blank();warns=Object.create(null);saveWarns();
+    /* stop collecting automatic purchases here without deleting the relay queue */
+    relayEpoch++;relay.pairs=[];saveRelay();
+    try{localStorage.removeItem('pocketpal.auto')}catch(x){}
+   }
+   tab=remove?'home':tab;unlocked=false;result=null;
+   d.close();render();
+   try{await accountCall(session.url,'signout',{},session)}catch(x){}
+   toast('Signed out');
+  }catch(x){f.querySelector('.err').textContent='This device could not remove its data.';submit.disabled=false}
+ };
+ d.showModal();
+}
+function accountDeleteForm(){
+ const session=acct.session;if(!session)return;
+ const d=$('#dlg');if(d.open)d.close();
+ d.innerHTML=`<form><h2>Delete this account?</h2><p>This permanently deletes <b>${esc(session.name)}</b> and all data saved in that online account. A copy stays on this device.</p>
+ ${field('password','Account password','','type="password" autocomplete="current-password" required')}
+ <p class="err" role="alert"></p><div class="btns"><button type="button" class="sec" data-account-cancel>Cancel</button><button>Delete account</button></div></form>`;
+ d.querySelector('[data-account-cancel]').onclick=()=>d.close();
+ d.querySelector('form').onsubmit=async e=>{
+  e.preventDefault();const f=e.target,submit=f.querySelector('button:not([type])');submit.disabled=true;
+  try{
+   const key=await stretchPassword(session.name,String(f.elements.password.value||''));
+   await accountCall(session.url,'delete',{key},session);
+   clearAccountSession();d.close();render();toast('Account deleted');
+  }catch(x){f.querySelector('.err').textContent=x.message;submit.disabled=false}
+ };
+ d.showModal();
+}
+
 const A={
+accountUp(){parentGate('Create an account',()=>accountForm('signup'))},
+accountIn(){parentGate('Sign in',()=>accountForm('signin'))},
+accountSync(){syncAccount(true)},
+accountOut(){parentGate('Sign out',accountOutForm)},
+accountDelete(){parentGate('Delete account',accountDeleteForm)},
+accountServer(){parentGate('Change server',()=>{
+ const d=$('#dlg');if(d.open)d.close();
+ d.innerHTML=`<form><h2>Account server</h2>${field('server','Server address',accountServer(),'type="url" inputmode="url" placeholder="https://…"')}
+ <p class="mut">Leave this empty to use the default server.</p><p class="err" role="alert"></p>
+ <div class="btns"><button type="button" class="sec" data-account-cancel>Cancel</button><button>Save</button></div></form>`;
+ d.querySelector('[data-account-cancel]').onclick=()=>d.close();
+ d.querySelector('form').onsubmit=e=>{e.preventDefault();try{
+  const v=String(e.target.elements.server.value||'').trim();
+  const old=acct.url;acct.url=v?relayAddress(v):'';
+  if(!saveAccount()){acct.url=old;fail('This device could not save the server address.')}
+  d.close();render();toast('Server saved');
+ }catch(x){d.querySelector('.err').textContent=x.message}};
+ d.showModal();
+})},
 reminderSet(){const p=P(),r=p.reminder||{};
  form('Purchase reminders','<p class="mut">PocketPal will ask about purchases when you open the app.</p>'+select('days','Remind me',[[0,'Off'],[1,'After 1 day without a purchase'],[2,'After 2 days without a purchase'],[3,'After 3 days without a purchase'],[7,'After 7 days without a purchase']],r.days||2),'Save',f=>{
   const days=Number(f.days);if(![0,1,2,3,7].includes(days))fail('Pick a reminder.');
@@ -601,7 +872,7 @@ rename(){form('Rename',field('name','Nickname',P().name,'maxlength="20"'),'Save'
 exportBackup(){if(!S.pin){downloadBackup();toast('Backup saved');return}
  form('Export backup','<p>Enter the parent PIN to save a backup.</p>'+pinField(),'Export',f=>{checkPin(f.pin);downloadBackup();return'Backup saved'})},
 importBackup(){backupFile.click()},
-reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{checkPin(f.pin);S=blank();setPinDelay(null);disconnectAllRelay();relayStatus='';tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();try{localStorage.removeItem('pocketpal.auto')}catch(e){}return'Erased'})}
+reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${acct.session?'<p style="margin-top:8px">This also signs you out of your account on this device. Your online account stays saved. To remove it, use Delete account first.</p>':''}${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{checkPin(f.pin);if(acct.session){const old=acct.session;clearAccountSession();accountCall(old.url,'signout',{},old).catch(()=>{})}S=blank();setPinDelay(null);disconnectAllRelay();relayStatus='';tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();try{localStorage.removeItem('pocketpal.auto')}catch(e){}return'Erased'})}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.id)});
 document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!=='coachForm')return;e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
@@ -631,11 +902,16 @@ document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!
 render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 window.addEventListener('storage',e=>{if(e.key===PIN_DELAY_KEY||e.key===null)showPinCountdown()});
-window.addEventListener('focus',()=>syncRelay());
+window.addEventListener('focus',()=>{syncRelay();syncAccount()});
+window.addEventListener('online',()=>syncAccount());
+window.addEventListener('offline',()=>{if(acct.session){accountStatus=accountMessages.offline;updateAccountStatus()}});
+window.addEventListener('storage',e=>{if(e.key===ACCOUNT_KEY){try{const x=JSON.parse(e.newValue);acct=x&&typeof x==='object'?{url:x.url||'',session:x.session||null}:{url:'',session:null};accountRender()}catch(err){}}});
 window.addEventListener('online',()=>syncRelay());
 window.addEventListener('pageshow',e=>{if(e.persisted)syncRelay()});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(P()&&(tab==='home'||tab==='buys'))relayRender();syncRelay()}});
-$('#dlg').addEventListener('close',()=>{if(relayWaiting){relayWaiting=false;setTimeout(()=>syncRelay(),0)}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(P()&&(tab==='home'||tab==='buys'))relayRender();syncRelay();syncAccount()}});
+$('#dlg').addEventListener('close',()=>{if(relayWaiting){relayWaiting=false;setTimeout(()=>syncRelay(),0)}if(accountWaiting){accountWaiting=false;setTimeout(()=>syncAccount(),0)}});
 setInterval(()=>{if(document.visibilityState==='visible'&&(relay.pairs.length||relay.removed.length))syncRelay()},60000);
 syncRelay();
+syncAccount();
+setInterval(()=>{if(document.visibilityState==='visible'&&acct.session)syncAccount()},30000);
 </script></body></html>

@@ -1,3 +1,6 @@
+import { accounts } from './account.js';
+export { Account } from './account.js';
+
 // PocketPal relay: holds purchases from an iPhone Shortcut until the paired app saves them.
 // Each pairing has its own Durable Object. The Shortcut's code can only add purchases;
 // the app keeps a separate code for reading and deleting them.
@@ -206,6 +209,7 @@ export class PurchaseQueue {
 
 export default {
   async fetch(req, env) {
+    if (new URL(req.url).pathname.startsWith('/api/account/')) return accounts(req, env);
     const origin = req.headers.get('Origin');
     const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
     const cors = { 'Vary': 'Origin' };

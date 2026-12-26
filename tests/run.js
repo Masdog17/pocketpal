@@ -400,7 +400,7 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     await other.put('./other', new Response('keep me'));
   });
   const current = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-  assert.match(current, /pocketpal-v9/);
+  assert.match(current, /pocketpal-v10/);
   serverInfo.state.overrides['sw.js'] = current + '\n/* test update */\n';
   await a.page.evaluate(async () => {
     const reg = await navigator.serviceWorker.getRegistration();
@@ -416,16 +416,16 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     });
   });
   const keys = await a.page.evaluate(() => caches.keys());
-  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v9']);
+  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v10']);
 
   // Put an older cache ahead of the current one to check offline lookup order.
   await a.page.evaluate(async () => {
-    const cur = await caches.open('pocketpal-v9');
+    const cur = await caches.open('pocketpal-v10');
     const saved = await Promise.all((await cur.keys()).map(async k => [k, await cur.match(k)]));
-    await caches.delete('pocketpal-v9');
+    await caches.delete('pocketpal-v10');
     const old = await caches.open('pocketpal-v6');
     await old.put('./', new Response('old version', { headers: { 'Content-Type': 'text/html' } }));
-    const restored = await caches.open('pocketpal-v9');
+    const restored = await caches.open('pocketpal-v10');
     for (const [k, v] of saved) await restored.put(k, v);
   });
   await a.context.setOffline(true);
@@ -962,6 +962,382 @@ ui('wrong PIN delays are shared by every PIN entry point and survive reloads', a
   assert.equal((await a.get()).profiles.length, 0);
 });
 
+/* Accounts and cross-device sync, using the real local Cloudflare Worker runtime. */
+let accountWorker;
+async function workerForAccounts() {
+  if (!accountWorker) accountWorker = await require('./account-server').startWorker();
+  return accountWorker;
+}
+const accountCrypto = require('crypto');
+const PASSWORD = 'sunny garden 42';
+const accountName = () => 'kid-' + accountCrypto.randomBytes(5).toString('hex');
+const deriveKey = (name, password = PASSWORD) =>
+  accountCrypto.pbkdf2Sync(password.normalize('NFKC'), 'pocketpal:' + name, 600000, 32, 'sha256').toString('hex');
+
+async function accountApi(step, body = {}, session = null, origin) {
+  const w = await workerForAccounts();
+  const headers = { 'Content-Type': 'application/json' };
+  if (session) headers.Authorization = 'Bearer ' + session.name + '.' + session.token;
+  if (origin) headers.Origin = origin;
+  const r = await fetch(w.url + '/api/account/' + step, {
+    method: 'POST', headers,
+    body: JSON.stringify(session ? { ...body, name: session.name } : body)
+  });
+  return { status: r.status, body: await r.json(), headers: r.headers };
+}
+async function apiAccount(data) {
+  const name = accountName(), key = accountCrypto.randomBytes(32).toString('hex');
+  const r = await accountApi('signup', data ? { name, key, data: plain(data) } : { name, key });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return { name, key, token: r.body.token };
+}
+const storedAccount = a => a.page.evaluate(() => JSON.parse(localStorage.getItem('pocketpal.account') || 'null'));
+
+async function until(fn, message = 'condition') {
+  const end = Date.now() + 12000;
+  let last;
+  while (Date.now() < end) {
+    try { last = await fn(); if (last) return last; } catch (e) { last = e; }
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error('Timed out waiting for ' + message + (last instanceof Error ? ': ' + last.message : ''));
+}
+async function synced(a) {
+  await until(async () => a.page.evaluate(() =>
+    !!acct.session && !acct.session.dirty && !acct.session.initial && !accountBusy && !accountTimer), 'device to finish syncing');
+}
+async function remoteData(a) {
+  const s = (await storedAccount(a)).session;
+  const r = await accountApi('sync', { rev: 0, initial: true }, s);
+  assert.equal(r.status, 200);
+  return r.body.data;
+}
+async function settingsPage(a) {
+  if (await a.page.evaluate(() => tab) === 'settings') return;
+  await a.click('go', 'home');
+  await a.click('go', 'settings');
+}
+async function setAccountServer(a) {
+  const w = await workerForAccounts();
+  await settingsPage(a);
+  await a.click('accountServer');
+  await a.fill('server', w.url);
+  await a.submit();
+  assert.equal((await storedAccount(a)).url, w.url);
+}
+async function auth(a, mode, name, password = PASSWORD, pin) {
+  const w = await workerForAccounts();
+  const fresh = await a.page.locator('#start').count();
+  if (!fresh) await settingsPage(a);
+  await a.click(mode === 'signup' ? 'accountUp' : 'accountIn');
+  if (pin) {
+    await a.fill('pin', pin); await a.submit();
+  }
+  await a.page.locator('#accountForm').waitFor();
+  if (fresh) await a.fill('server', w.url);
+  await a.fill('username', name);
+  await a.fill('password', password);
+  if (mode === 'signup') await a.fill('confirm', password);
+  await a.submit();
+}
+function expectErrors(a, pattern) {
+  const kept = a.errors.filter(e => !pattern.test(e));
+  a.errors.splice(0, a.errors.length, ...kept);
+}
+const AUTH_ERROR = /401|Failed to load resource.*\/api\/account\/(signin|signup)/;
+function checkInvariants(s) {
+  if (s) for (const p of s.profiles) invariant(p);
+}
+
+ui('accounts: two devices sign up and sync kids, purchases, goals and settings', async () => {
+  const w = await workerForAccounts();
+  const a = await open();
+  const name = accountName();
+  await a.page.fill('#start [name=name]', 'Maya');
+  await a.page.fill('#start [name=start]', '100');
+  await a.page.click('#start button:not([type])');
+  await settingsPage(a); await a.click('newProfile');
+  await a.fill('name', 'Leo'); await a.fill('a', '20'); await a.submit();
+  await a.click('go', 'buys'); await a.click('buy');
+  await a.fill('name', 'Comic book'); await a.fill('price', '3'); await a.submit();
+  await a.click('go', 'goals'); await a.click('newGoal');
+  await a.fill('name', 'Kite'); await a.fill('target', '10'); await a.submit();
+  await a.page.evaluate(() => {
+    const p = P();
+    p.goals[0].saved = 500;
+    p.allowance = { ...p.allowance, amt: 1500, freq: 'monthly', next: '2027-01-31', monthDay: 31 };
+    p.badges.smart = today();
+    p.reminder = { days: 3, since: today(), dismissed: '' };
+    S.limit = 2500;
+    save(); render();
+  });
+
+  const requests = [];
+  a.page.on('request', r => { if (r.url().includes('/api/account/')) requests.push(r.postData() || ''); });
+  await setAccountServer(a);
+  await auth(a, 'signup', name);
+  await until(async () => (await storedAccount(a))?.session, 'sign-up');
+  await synced(a);
+
+  const original = await a.get();
+  assert.deepEqual(await remoteData(a), plain(L.tidy(plain(original))), 'existing local data is carried into the new account');
+  const signup = requests.map(x => JSON.parse(x)).find(x => x.key);
+  assert.equal(signup.key, deriveKey(name));
+  assert(!requests.some(x => x.includes(PASSWORD)), 'raw password must not be sent');
+
+  const b = await open();
+  assert.equal(await b.page.getByRole('button', { name: 'Sign in to an existing account' }).count(), 1);
+  await auth(b, 'signin', name.toUpperCase());
+  await until(async () => (await b.get())?.profiles?.length === 2, 'second device to download data');
+  await synced(b);
+  assert.deepEqual(await b.get(), plain(L.tidy(plain(original))));
+  assert.match(await b.page.locator('header h1').textContent(), /Leo/);
+
+  // Changes on device 2 upload automatically after saving.
+  await b.click('go', 'buys'); await b.click('buy');
+  await b.fill('name', 'Apple'); await b.fill('price', '2'); await b.submit();
+  await b.page.evaluate(() => { S.limit = 1800; save(); });
+  await until(async () => (await remoteData(b))?.limit === 1800, 'automatic upload from device 2');
+  await synced(b);
+
+  await a.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await until(async () => (await a.get()).limit === 1800, 'device 1 to receive changes on focus');
+  assert.deepEqual((await a.get()).profiles, (await b.get()).profiles);
+  assert((await a.get()).profiles[1].tx.some(t => t.name === 'Apple'));
+
+  // Device 1 adds another child; device 2 receives it when reopened.
+  await settingsPage(a); await a.click('newProfile');
+  await a.fill('name', '<i>Zoe</i>'); await a.fill('a', '5'); await a.submit();
+  await until(async () => (await remoteData(a))?.profiles.length === 3, 'automatic upload from device 1');
+  await b.page.reload();
+  await until(async () => (await b.get()).profiles.length === 3, 'device 2 to receive changes on open');
+  assert.equal(await b.page.locator('header h1').textContent(), 'Hi, Leo');
+  await settingsPage(b);
+  assert.equal(await b.page.locator('#app i').count(), 0);
+  assert.match(await b.page.locator('#app').textContent(), /<i>Zoe<\/i>/);
+  assert.match(await b.page.locator('#accountStatus').textContent(), /Saved to your account/);
+  checkInvariants(await a.get()); checkInvariants(await b.get());
+
+  // Signing out revokes this device's session and leaves the other device signed in.
+  const old = (await storedAccount(b)).session;
+  await b.click('accountOut'); await b.submit();
+  await until(async () => !(await storedAccount(b)).session, 'sign-out');
+  await until(async () => (await accountApi('sync', { rev: 0 }, old)).status === 401, 'revoked session');
+  assert.equal((await b.get()).profiles.length, 3);
+  await b.click('go', 'home'); await b.click('addMoney'); await b.fill('a', '1'); await b.submit();
+  await b.page.waitForTimeout(1500);
+  assert.notDeepEqual((await b.get()).profiles, (await a.get()).profiles);
+  assert.deepEqual((await remoteData(a)).profiles, (await a.get()).profiles);
+
+  await settingsPage(a); await a.click('accountOut');
+  await a.page.check('#dlg [name=remove]'); await a.submit();
+  await a.page.locator('#start').waitFor();
+  assert.equal((await a.get()).profiles.length, 0);
+  assert.equal((await storedAccount(a)).session, null);
+
+  // The account still has its data after both devices sign out.
+  await auth(a, 'signin', name);
+  await until(async () => (await a.get())?.profiles?.length === 3, 'sign back in');
+  assert.equal((await storedAccount(a)).session.url, w.url);
+});
+
+ui('accounts: wrong passwords, duplicate names, PIN protection and deletion', async () => {
+  const p = kid(6000, 4000, 'Private kid');
+  const a = await open(state([p]));
+  const name = accountName();
+  await setAccountServer(a);
+  await auth(a, 'signup', name);
+  await until(async () => (await storedAccount(a))?.session, 'sign-up');
+  await synced(a);
+
+  const b = await open(state([kid(1000, 1000, 'Other device')]));
+  await setAccountServer(b);
+  await auth(b, 'signin', name, 'wrong password');
+  await until(async () => /Wrong username or password/.test(await b.page.locator('#dlg .err').textContent()), 'wrong password message');
+  assert.equal((await storedAccount(b)).session, null);
+  assert.equal((await b.get()).profiles[0].name, 'Other device');
+  await b.page.click('#dlg [data-account-cancel]');
+
+  await auth(b, 'signup', name);
+  await until(async () => /already taken/.test(await b.page.locator('#dlg .err').textContent()), 'duplicate username message');
+  await b.page.click('#dlg [data-account-cancel]');
+  await b.page.waitForTimeout(100);
+  expectErrors(b, /401|409/);
+
+  await a.page.evaluate(() => { S.pin = '1234'; save(); render(); });
+  await synced(a);
+  await settingsPage(a); await a.click('accountOut');
+  await a.fill('pin', '0000'); await a.submit();
+  assert.match(await a.page.locator('#dlg .err').textContent(), /Wrong PIN/);
+  assert((await storedAccount(a)).session);
+  await a.fill('pin', '1234'); await a.submit();
+  await a.page.locator('#dlg [name=remove]').waitFor();
+  await a.page.click('#dlg [data-account-cancel]');
+
+  const session = (await storedAccount(a)).session;
+  await a.click('accountDelete'); await a.fill('pin', '1234'); await a.submit();
+  await a.page.locator('#dlg [name=password]').waitFor();
+  await a.fill('password', 'wrong password'); await a.submit();
+  await until(async () => /Wrong username or password/.test(await a.page.locator('#dlg .err').textContent()), 'delete rejection');
+  assert.equal((await accountApi('sync', { rev: 0 }, session)).status, 200);
+  await a.fill('password', PASSWORD); await a.submit();
+  await until(async () => !(await storedAccount(a)).session, 'account deletion');
+  assert.equal((await accountApi('sync', { rev: 0 }, session)).status, 401);
+  assert.equal((await a.get()).profiles[0].name, 'Private kid');
+  await a.page.waitForTimeout(100);
+  expectErrors(a, /401/);
+});
+
+ui('accounts: offline changes sync when the device comes back online', async () => {
+  const a = await open(state([kid()]));
+  const name = accountName();
+  await setAccountServer(a);
+  await auth(a, 'signup', name);
+  await until(async () => (await storedAccount(a))?.session, 'sign-up');
+  await synced(a);
+  const session = (await storedAccount(a)).session;
+
+  await a.context.setOffline(true);
+  await a.click('go', 'home'); await a.click('addMoney'); await a.fill('a', '10'); await a.submit();
+  await until(async () => /offline/.test(await a.page.evaluate(() => accountStatus)), 'offline status');
+  assert.equal((await storedAccount(a)).session.dirty, true);
+  assert.equal((await accountApi('sync', { rev: 0 }, session)).body.data.profiles[0].jars.savings, 6000);
+
+  await a.context.setOffline(false);
+  await a.page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await until(async () => (await accountApi('sync', { rev: 0 }, session)).body.data.profiles[0].jars.savings === 6600, 'online sync');
+  await synced(a);
+  expectErrors(a, /ERR_INTERNET_DISCONNECTED|Failed to fetch|ERR_FAILED/);
+});
+
+ui('accounts: conflicting copies use the latest data and preserve money rules', async () => {
+  const remote = kid(6000, 4000, 'Online kid');
+  goal(remote, 3000, 2000);
+  const name = accountName(), key = deriveKey(name);
+  const created = await accountApi('signup', { name, key, data: plain(state([remote], { updatedAt: Date.now() - 10000 })) });
+  assert.equal(created.status, 201);
+  const session = { name, token: created.body.token };
+
+  const older = await open(state([kid(1000, 1000, 'Older local kid')], { updatedAt: Date.now() - 20000 }));
+  await setAccountServer(older);
+  await auth(older, 'signin', name);
+  await until(async () => (await older.get()).profiles[0].name === 'Online kid', 'newer online data');
+  await synced(older);
+  checkInvariants(await older.get());
+
+  const newer = kid(8000, 2000, 'Newer local kid');
+  goal(newer, 4000, 3000);
+  const b = await open(state([newer], { updatedAt: Date.now() }));
+  await setAccountServer(b);
+  await auth(b, 'signin', name);
+  await until(async () => (await accountApi('sync', { rev: 0 }, session)).body.data.profiles[0].name === 'Newer local kid', 'newer local data');
+  await synced(b);
+
+  // Two devices change their copies before either sees the other's change.
+  await older.page.evaluate(() => syncAccount());
+  await until(async () => (await older.get()).profiles[0].name === 'Newer local kid', 'older device update');
+  const first = (await storedAccount(older)).session;
+  const second = (await storedAccount(b)).session;
+  const one = await older.get(), two = await b.get();
+  one.profiles[0].name = 'First change'; one.updatedAt = Date.now() + 1000;
+  two.profiles[0].name = 'Latest change'; two.updatedAt = Date.now() + 2000;
+  assert.equal((await accountApi('sync', { rev: first.rev, data: one }, first)).body.accepted, true);
+  assert.equal((await accountApi('sync', { rev: second.rev, data: two }, second)).body.accepted, true);
+  const stale = await accountApi('sync', { rev: first.rev, data: one }, first);
+  assert.equal(stale.body.data.profiles[0].name, 'Latest change');
+
+  const invalid = plain(two);
+  invalid.profiles[0].jars.savings = 0;
+  assert.equal((await accountApi('sync', { rev: 0, data: invalid }, session)).status, 400);
+  const final = (await accountApi('sync', { rev: 0 }, session)).body.data;
+  assert.equal(final.profiles[0].name, 'Latest change');
+  checkInvariants(final);
+
+  // Erasing this device signs it out without deleting the online account.
+  await settingsPage(b); await b.click('reset'); await b.submit();
+  await b.page.locator('#start').waitFor();
+  assert.equal((await storedAccount(b)).session, null);
+  assert.equal((await accountApi('sync', { rev: 0 }, session)).body.data.profiles[0].name, 'Latest change');
+});
+
+test('accounts: separate accounts, CORS, lockout and purchase relay in the same Worker', async () => {
+  const w = await workerForAccounts();
+  const one = await apiAccount(state([kid(6000, 4000, 'Account one')]));
+  const two = await apiAccount(null);
+  assert.equal((await accountApi('sync', { rev: 0, initial: true }, two)).body.data, null);
+  assert.equal((await accountApi('signin', { name: one.name, key: one.key })).status, 200);
+
+  const forged = { ...one, token: two.token };
+  assert.equal((await accountApi('sync', { rev: 0 }, forged)).status, 401);
+  assert.equal((await accountApi('sync', { rev: 0 })).status, 401);
+  const mismatch = await fetch(w.url + '/api/account/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + two.name + '.' + two.token },
+    body: JSON.stringify({ name: one.name, rev: 0 })
+  });
+  assert.equal(mismatch.status, 401);
+
+  const large = state([kid(6000, 4000, 'Account two')]);
+  large.note = '😀'.repeat(120000);
+  assert.equal((await accountApi('sync', { rev: 0, data: plain(large) }, two)).body.accepted, true);
+  assert.equal((await accountApi('sync', { rev: 0 }, two)).body.data.note, large.note);
+  assert.equal((await accountApi('sync', { rev: 0 }, one)).body.data.profiles[0].name, 'Account one');
+
+  for (const origin of ['https://masdog17.github.io', 'http://localhost:8080', 'http://127.0.0.1:3000']) {
+    const r = await fetch(w.url + '/api/account/sync', {
+      method: 'OPTIONS',
+      headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type' }
+    });
+    assert.equal(r.status, 204);
+    assert.equal(r.headers.get('access-control-allow-origin'), origin);
+    assert.match(r.headers.get('access-control-allow-headers'), /Authorization/i);
+  }
+  const blocked = await accountApi('sync', { rev: 0 }, one, 'https://example.com');
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.headers.get('access-control-allow-origin'), null);
+
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await accountApi('signin', { name: one.name, key: '0'.repeat(64) })).status, 401);
+  }
+  assert.equal((await accountApi('signin', { name: one.name, key: one.key })).status, 429);
+
+  const id = accountCrypto.randomBytes(16).toString('hex');
+  const owner = 'pp_' + id + '_' + accountCrypto.randomBytes(16).toString('hex');
+  const sender = 'pp_' + id + '_' + accountCrypto.randomBytes(16).toString('hex');
+  const relay = (path, method, token, body) => fetch(w.url + path, {
+    method,
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  assert.equal((await relay('/v1/pair', 'POST', owner, { sender })).status, 201);
+  assert.equal((await relay('/v1/purchases', 'POST', sender, { amount: 4, merchant: 'Bookshop' })).status, 201);
+  const queued = await (await relay('/v1/purchases', 'GET', owner)).json();
+  assert.equal(queued.purchases[0].name, 'Bookshop');
+  assert.equal((await relay('/v1/ack', 'POST', owner, { ids: [queued.purchases[0].id] })).status, 200);
+  assert.equal((await (await relay('/v1/purchases', 'GET', owner)).json()).purchases.length, 0);
+  assert.equal((await relay('/v1/pair', 'DELETE', owner)).status, 200);
+});
+
+ui('accounts: different accounts stay separate in the browser', async () => {
+  const a = await open(state([kid(6000, 4000, 'First family')]));
+  const b = await open(state([kid(2000, 1000, 'Second family')]));
+  const first = accountName(), second = accountName();
+  await setAccountServer(a); await setAccountServer(b);
+  await auth(a, 'signup', first);
+  await until(async () => (await storedAccount(a))?.session, 'first account');
+  await auth(b, 'signup', second);
+  await until(async () => (await storedAccount(b))?.session, 'second account');
+  await synced(a); await synced(b);
+  assert.equal((await remoteData(a)).profiles[0].name, 'First family');
+  assert.equal((await remoteData(b)).profiles[0].name, 'Second family');
+
+  const c = await open();
+  await auth(c, 'signin', second);
+  await until(async () => (await c.get())?.profiles?.length === 1, 'second account on fresh device');
+  assert.equal((await c.get()).profiles[0].name, 'Second family');
+  assert.doesNotMatch(await c.page.locator('body').textContent(), /First family/);
+});
+
 async function main() {
   let failed = 0, passed = 0;
   try {
@@ -982,6 +1358,7 @@ async function main() {
     }
   } finally {
     if (browser) await browser.close();
+    if (accountWorker) await accountWorker.close();
     if (serverInfo) { serverInfo.server.closeAllConnections(); serverInfo.server.close(); }
   }
   console.log('\n' + passed + ' passed, ' + failed + ' failed');

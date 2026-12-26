@@ -3,17 +3,20 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "durable_objects": {
-    "bindings": [{ "name": "QUEUES", "class_name": "PurchaseQueue" }]
+    "bindings": [{ "name": "QUEUES", "class_name": "PurchaseQueue" }, { "name": "ACCOUNTS", "class_name": "Account" }]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["PurchaseQueue"] }
+    { "tag": "v1", "new_sqlite_classes": ["PurchaseQueue"] },
+    { "tag": "v2", "new_sqlite_classes": ["Account"] }
   ],
   "vars": {
-    "ALLOWED_ORIGINS": "https://masdog17.github.io"
+    "ALLOWED_ORIGINS": "https://masdog17.github.io",
+    "ALLOW_LOCAL_DEV": "true"
   },
   "ratelimits": [
     { "name": "LIMIT", "namespace_id": "4311", "simple": { "limit": 120, "period": 60 } },
-    { "name": "PAIR_LIMIT", "namespace_id": "4312", "simple": { "limit": 10, "period": 60 } }
+    { "name": "PAIR_LIMIT", "namespace_id": "4312", "simple": { "limit": 10, "period": 60 } },
+    { "name": "SIGN_INS", "namespace_id": "4313", "simple": { "limit": 20, "period": 60 } }
   ],
   // Don't keep request logs containing children's purchase activity.
   "observability": { "enabled": false }
