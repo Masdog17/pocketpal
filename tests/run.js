@@ -390,6 +390,52 @@ ui('an older warning is kept for the active profile only', async () => {
   assert.equal(await a.page.locator('.warncard').count(), 0);
 });
 
+ui('service worker removes old PocketPal caches and serves the current app offline', async () => {
+  const fs = require('fs'), path = require('path');
+  const a = await open(state([kid()]), { serviceWorkers: true, allowErrors: true });
+  await a.page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    const old = await caches.open('pocketpal-v6');
+    await old.put('./index.html', new Response('old version'));
+    await old.put('./', new Response('old version'));
+    const other = await caches.open('another-app-v1');
+    await other.put('./other', new Response('keep me'));
+  });
+  const current = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+  assert.match(current, /pocketpal-v7/);
+  serverInfo.state.overrides['sw.js'] = current + '\n/* test update */\n';
+  await a.page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('service worker update timed out')), 5000);
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        w.addEventListener('statechange', () => {
+          if (w.state === 'activated') { clearTimeout(timer); resolve(); }
+        });
+      });
+      reg.update().catch(reject);
+    });
+  });
+  const keys = await a.page.evaluate(() => caches.keys());
+  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v7']);
+
+  // Put an older cache ahead of the current one to check offline lookup order.
+  await a.page.evaluate(async () => {
+    const cur = await caches.open('pocketpal-v7');
+    const saved = await Promise.all((await cur.keys()).map(async k => [k, await cur.match(k)]));
+    await caches.delete('pocketpal-v7');
+    const old = await caches.open('pocketpal-v6');
+    await old.put('./', new Response('old version', { headers: { 'Content-Type': 'text/html' } }));
+    const restored = await caches.open('pocketpal-v7');
+    for (const [k, v] of saved) await restored.put(k, v);
+  });
+  await a.context.setOffline(true);
+  await a.page.reload();
+  assert.equal(await a.page.locator('header h1').textContent(), 'Hi, Sam');
+  assert.deepEqual(a.errors.filter(e => !/ERR_INTERNET_DISCONNECTED/.test(e)), []);
+});
+
 async function main() {
   let failed = 0, passed = 0;
   try {
