@@ -181,9 +181,7 @@ async function open(saved, opts = {}) {
       if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.resolve();
     });
   }
-  page.on('console', m => { if (m.type() === 'error') // Browsers may request a default favicon; PocketPal uses its manifest icons.
-      if (m.location().url && new URL(m.location().url).pathname === '/favicon.ico') return;
-      errors.push(m.text() + ' ' + (m.location().url || '')); });
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text() + ' ' + (m.location().url || '')); });
   page.on('pageerror', e => errors.push(e.message));
   const session = { context, page, errors, allowErrors: !!opts.allowErrors };
   sessions.push(session);
