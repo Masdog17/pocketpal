@@ -142,6 +142,64 @@ const BADGES=[['goal1','First Savings Goal','Create a goal',p=>p.goals.length>0]
 ['w4','Four-Week Saver','Add to savings 4 weeks in a row',p=>savedWeeks(p)>=4],
 ['smart','Smart Spender','Choose to wait after asking the coach',p=>p.waits>0]];
 function award(p){const n=BADGES.filter(([id,,,t])=>!p.badges[id]&&t(p));n.forEach(([id])=>p.badges[id]=today());return n.map(b=>b[1])}
+/* check a backup before it can replace anything; old saves are migrated by tidy() */
+function readBackup(text){let raw;try{raw=JSON.parse(text)}catch(e){fail('This file is not a PocketPal backup.')}
+ const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+ const bad=()=>fail('This backup is damaged or is not a PocketPal backup. Nothing was changed.');
+ const check=c=>{if(!c)bad()};
+ const scan=(x,depth=0)=>{check(depth<30);if(x&&typeof x==='object')for(const k of Object.keys(x)){check(!['__proto__','constructor','prototype'].includes(k));scan(x[k],depth+1)}};
+ scan(raw);check(obj(raw));
+ let s=raw;
+ if(raw.app!==undefined||raw.backupVersion!==undefined){check(raw.app==='PocketPal');if(raw.backupVersion!==1)fail('This backup was made by a different version of PocketPal.');s=raw.data}
+ check(obj(s));if(s.v!==1)fail('This backup was made by a different version of PocketPal, or is not a PocketPal backup.');
+ const cash=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000000;
+ const str=x=>typeof x==='string';
+ const id=x=>str(x)&&/^[A-Za-z0-9_-]{1,64}$/.test(x);
+ const date=x=>{if(!str(x)||!/^\d{4}-\d{2}-\d{2}$/.test(x))return false;const d=pd(x);return !isNaN(d)&&ymd(d)===x};
+ const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+ const unique=list=>{check(Array.isArray(list));const seen=new Set();list.forEach(x=>{check(obj(x)&&id(x.id)&&!seen.has(x.id));seen.add(x.id)})};
+ const jars=['savings','spending','giving','investing'];
+ const amounts=x=>{check(obj(x));Object.keys(x).forEach(k=>check(jars.includes(k)&&cash(x[k])))};
+ check(Array.isArray(s.profiles)&&s.profiles.length>0);unique(s.profiles);
+ check(s.active===null||id(s.active));
+ if(!has(s,'pin'))s.pin=null;
+ check(s.pin===null||str(s.pin)&&/^\d{4}$/.test(s.pin));
+ check(cash(s.limit));check(typeof s.updatedAt==='number'&&Number.isFinite(s.updatedAt));
+ s.profiles.forEach(p=>{
+  check(str(p.name)&&p.name.trim().length>0);
+  amounts(p.jars);check(has(p.jars,'savings')&&has(p.jars,'spending'));
+  const a=p.allowance;check(obj(a)&&cash(a.amt)&&['weekly','biweekly','monthly','custom'].includes(a.freq)&&date(a.next));
+  if(a.freq==='custom')check(Number.isInteger(a.days)&&a.days>=1&&a.days<=365);
+  else if(!(Number.isInteger(a.days)&&a.days>=1&&a.days<=365))a.days=10;
+  if(has(a,'monthDay'))check(monthDayOK(a.monthDay));
+  amounts(a.pct);check(has(a.pct,'savings')&&has(a.pct,'spending'));
+  check(Object.values(a.pct).every(n=>n<=100)&&Object.values(a.pct).reduce((x,y)=>x+y,0)===100);
+  unique(p.goals);p.goals.forEach(g=>{check(str(g.name)&&cash(g.target)&&g.target>0&&cash(g.saved)&&g.saved<=g.target);if(has(g,'bought'))check(typeof g.bought==='boolean')});
+  unique(p.tx);p.tx.forEach(t=>{
+   check(['add','allowance','purchase','move','gift'].includes(t.type)&&cash(t.amt)&&str(t.name)&&date(t.date));
+   check(typeof t.at==='number'&&Number.isFinite(t.at));
+   if(has(t,'cat'))check(t.cat===''||CATS.includes(t.cat));
+   if(has(t,'want'))check(typeof t.want==='boolean');
+   if(has(t,'verified'))check(typeof t.verified==='boolean');
+   if(has(t,'split'))amounts(t.split);
+   if(has(t,'from'))check(jars.includes(t.from));
+   if(has(t,'goalId'))check(id(t.goalId));
+   if(has(t,'parts')){amounts(t.parts);check(Array.isArray(t.cuts));t.cuts.forEach(c=>check(obj(c)&&id(c.id)&&cash(c.amt)))}
+   else if(has(t,'cuts'))check(Array.isArray(t.cuts)&&t.cuts.every(c=>obj(c)&&id(c.id)&&cash(c.amt)));
+   if((t.type==='purchase'||t.type==='gift')&&!has(t,'parts'))check(has(t,'from'));
+  });
+  unique(p.requests);p.requests.forEach(r=>{check(str(r.name)&&cash(r.price)&&r.price>0&&date(r.date)&&CATS.includes(r.cat)&&typeof r.want==='boolean')});
+  check(obj(p.badges));Object.keys(p.badges).forEach(k=>check(date(p.badges[k])));
+  check(Number.isSafeInteger(p.waits)&&p.waits>=0);
+ });
+ tidy(s);
+ s.profiles.forEach(p=>{
+  check(cash(p.jars.savings)&&cash(p.jars.spending)&&cash(total(p)));
+  p.tx.forEach(t=>{if(t.parts)amounts(t.parts);if(t.split)amounts(t.split)});
+  if(p.jars.savings<earmarked(p))fail('This backup has goals with more money than Savings. Nothing was changed.');
+ });
+ if(!s.profiles.some(p=>p.id===s.active))s.active=s.profiles[0].id;
+ return s}
 </script>
 <script>
 const $=s=>document.querySelector(s);
@@ -229,10 +287,10 @@ parent(p){if(!unlocked)return`<div class="card"><h2>Grown-ups only</h2><p class=
 ${btn('adjust','Correct a balance','wide sec')}${btn('newGoal','Help set a goal','wide sec')}</div>${btn('lock','Lock parent area','wide')}`},
 settings(p){return`<div class="card"><h2>Who's using PocketPal?</h2>${S.profiles.map(x=>`<div class="item row"><b>${esc(x.name)}</b>${x.id===p.id?'<span class="tag">Active</span>':btn('switch','Switch','sec',x.id)}</div>`).join('')}${btn('newProfile','+ Add a kid','wide sec')}${btn('rename','Rename '+esc(p.name),'wide sec')}</div>
 <div class="card"><h2>Parent controls</h2>${btn('go','Open parent dashboard','wide','parent')}</div>
-<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you when a purchase uses a big chunk of your spending money or costs more than you have to spend.</p>${alertState()}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div>`}
+<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you when a purchase uses a big chunk of your spending money or costs more than you have to spend.</p>${alertState()}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div><div class="card"><h2>Backup</h2><p class="mut">Save a copy of every kid's money and history, or bring back a saved copy. Keep the file somewhere private.</p><div class="btns">${btn('exportBackup','Export backup','sec')}${btn('importBackup','Import backup','sec')}</div></div>`}
 };
 function render(){const p=P(),app=$('#app'),nav=$('#nav');
- if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form></div><p class="mut" id="sync">${syncText()}</p>`;return}
+ if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form>${btn('importBackup','Import a backup','wide sec')}</div><p class="mut" id="sync">${syncText()}</p>`;return}
  const title=Object.fromEntries(TABS)[tab]||{parent:'Parent dashboard',settings:'Settings'}[tab];
  app.innerHTML=`<header><h1>${tab==='home'?'Hi, '+esc(p.name):title}</h1>${tab==='home'?btn('go','Settings','sec','settings'):tab==='parent'||tab==='settings'?btn('go','Done','sec','home'):''}</header>`+views[tab](p);
  nav.hidden=false;nav.innerHTML=TABS.map(([k,l])=>`<button data-a="go" data-id="${k}"${k===tab?' aria-current="page"':''}><svg class="ic" viewBox="0 0 24 24">${ICON[k]}</svg>${l}</button>`).join('')}
@@ -260,6 +318,26 @@ function goalForm(g,v={}){form(g?'Edit goal':'New savings goal',field('name','Go
  const t=cents(f.target),name=f.name.trim();if(!name)fail('Give your goal a name.');need(t,'target price');
  if(g){const x=p.goals.find(x=>x.id===g.id);x.name=name;x.target=t;x.saved=Math.min(x.saved,t)}else p.goals.push({id:uid(),name,target:t,saved:0});return'Goal saved'})}
 const jarOpts=()=>JARS.map(j=>[j,JN[j]+' ('+money(P().jars[j])+')']);
+/* backups are JSON files; the parent PIN stays on this device */
+const pinField=()=>S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric" maxlength="4"'):'';
+function downloadBackup(){const data=JSON.parse(JSON.stringify(S));delete data.pin;
+ const blob=new Blob([JSON.stringify({app:'PocketPal',backupVersion:1,exportedAt:new Date().toISOString(),data},null,2)],{type:'application/json'});
+ const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='pocketpal-backup-'+today()+'.json';
+ document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function chooseBackup(file){if(!file)return;
+ try{if(file.size>10*1024*1024)fail('This file is too big to be a PocketPal backup.');
+  const data=readBackup(await file.text());
+  const names=data.profiles.map(p=>esc(p.name)).join(', ');
+  form('Import this backup?',"<p>This backup has "+(data.profiles.length===1?'1 kid':data.profiles.length+' kids')+": <b>"+names+'</b>.</p><p style="margin-top:8px">It will replace all the money and history now on this device.'+(S.pin?' Your parent PIN stays the same.':'')+'</p>'+pinField(),'Replace with backup',f=>{
+   if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');
+   const next=JSON.parse(JSON.stringify(data));next.pin=S.pin;next.updatedAt=Date.now();
+   try{localStorage.setItem(KEY,JSON.stringify(next))}catch(e){fail('This device could not save the backup. Nothing was changed.')}
+   S=next;localOK=true;tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();
+   try{localStorage.removeItem('pocketpal.auto')}catch(e){}
+   return'Backup imported'})}
+ catch(e){toast(e.message||'Could not read this backup.')}}
+const backupFile=document.createElement('input');backupFile.type='file';backupFile.accept='.json,application/json';backupFile.id='backupFile';backupFile.hidden=true;document.body.append(backupFile);
+backupFile.addEventListener('change',()=>{const f=backupFile.files[0];backupFile.value='';chooseBackup(f)});
 const A={
 go(id){tab=id;if(id!=='parent'&&id!=='settings')unlocked=false;render();scrollTo(0,0)},
 demo(){act(demo,'Pretend data loaded')},
@@ -296,6 +374,9 @@ adjust(){form('Correct a balance',select('j','Jar',jarOpts(),'spending')+amt('a'
 switch(id){unlocked=false;act(()=>{S.active=id;result=null},'Switched')},
 newProfile(){form('Add a kid',field('name','Nickname','','maxlength="20"')+amt('a','Money they have now','0'),'Add',f=>{const n=f.name.trim(),c=cents(f.a);if(!n)fail('Add a nickname.');if(!(c>=0))fail('Enter an amount.');const p=newProfile(n,c,PCT);S.profiles.push(p);S.active=p.id;result=null;return'Profile added'})},
 rename(){form('Rename',field('name','Nickname',P().name,'maxlength="20"'),'Save',f=>{if(!f.name.trim())fail('Add a nickname.');P().name=f.name.trim();return'Saved'})},
+exportBackup(){if(!S.pin){downloadBackup();toast('Backup saved');return}
+ form('Export backup','<p>Enter the parent PIN to save a backup.</p>'+pinField(),'Export',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');downloadBackup();return'Backup saved'})},
+importBackup(){backupFile.click()},
 reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S=blank();tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();try{localStorage.removeItem('pocketpal.auto')}catch(e){}return'Erased'})}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.id)});

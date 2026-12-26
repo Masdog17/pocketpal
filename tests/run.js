@@ -479,6 +479,154 @@ ui('monthly allowance keeps its day across payments, reloads and plan edits', as
   assert.equal((await pay()).next, '2027-06-22');
 });
 
+function backupProfile(name = 'Backup kid') {
+  const p = L.newProfile(name, 10000, PCT);
+  const g = goal(p, 8000, 0);
+  L.fundGoal(p, g, 3000, 'savings');
+  buy(p, 6000);
+  const done = goal(p, 500, 500, 'Small goal');
+  L.buyGoal(p, done);
+  p.requests.push({ id: L.uid(), name: 'Waiting toy', price: 1000, date: L.today(), cat: 'Toys', want: true });
+  Object.assign(p.allowance, { amt: 2000, freq: 'monthly', next: '2027-02-28', monthDay: 31 });
+  L.award(p);
+  return p;
+}
+
+test('backup validation accepts normal and legacy data and rejects damaged data', () => {
+  const s = plain(state([backupProfile()], { limit: 1000 }));
+  assert.deepEqual(plain(L.readBackup(JSON.stringify({ app: 'PocketPal', backupVersion: 1, data: s }))), s);
+
+  const old = plain(s), p = old.profiles[0];
+  p.jars.giving = 300;
+  p.allowance.pct = { savings: 50, spending: 40, giving: 10 };
+  delete p.allowance.monthDay;
+  p.tx.push({ id: 'gift1', date: L.today(), at: 1, type: 'gift', amt: 100, name: 'Gift', from: 'giving' });
+  const migrated = L.readBackup(JSON.stringify(old)).profiles[0];
+  assert.equal(migrated.jars.savings, p.jars.savings + 300);
+  assert.equal(migrated.tx.at(-1).from, 'savings');
+  assert.equal(migrated.allowance.monthDay, 28);
+
+  for (const bad of ['', 'not json', 'null', '[]', '{}', '{"v":2,"profiles":[]}']) assert.throws(() => L.readBackup(bad));
+  const mutations = [
+    x => x.profiles[0].jars.savings = 1.5,
+    x => x.profiles[0].jars.spending = -1,
+    x => x.profiles[0].jars.savings = '100',
+    x => { x.profiles[0].jars.savings = 0; },
+    x => x.profiles[0].allowance.pct.savings = 10,
+    x => x.profiles[0].allowance.next = '2027-02-30',
+    x => x.profiles[0].id = '"><img src=x onerror=alert(1)>',
+    x => x.profiles.push(x.profiles[0]),
+    x => delete x.profiles[0].tx,
+    x => { const t = x.profiles[0].tx.find(t => t.parts); delete t.cuts; },
+    x => { const t = x.profiles[0].tx.find(t => t.parts); t.cat = '<img src=x>'; },
+    x => x.profiles[0].requests[0].price = 0,
+    x => x.profiles[0].badges.goal1 = '<b>bad</b>',
+    x => x.limit = -1
+  ];
+  for (const m of mutations) {
+    const x = plain(s); m(x);
+    assert.throws(() => L.readBackup(JSON.stringify(x)), m.toString());
+  }
+  assert.throws(() => L.readBackup(JSON.stringify(s).replace('"v":1', '"v":1,"__proto__":{"polluted":true}')));
+});
+
+async function upload(a, content) {
+  await a.page.locator('#backupFile').setInputFiles({
+    name: 'backup.json', mimeType: 'application/json',
+    buffer: Buffer.from(typeof content === 'string' ? content : JSON.stringify(content))
+  });
+}
+
+ui('export and import restore a backup and require the parent PIN', async () => {
+  const fs = require('fs');
+  const original = state([backupProfile('<i>Kid</i>'), kid(100, 200, 'Second')], { pin: '1234', limit: 1000 });
+  const a = await open(original, { query: '?pay=1&name=Snack' });
+  await a.click('go', 'settings');
+  let downloads = 0;
+  a.page.on('download', () => downloads++);
+  await a.click('exportBackup'); await a.fill('pin', '0000'); await a.submit();
+  assert.match(await a.page.locator('#dlg .err').textContent(), /Wrong PIN/);
+  assert.equal(downloads, 0);
+  await a.fill('pin', '1234');
+  const [download] = await Promise.all([a.page.waitForEvent('download'), a.submit()]);
+  assert.match(download.suggestedFilename(), /^pocketpal-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  const text = fs.readFileSync(await download.path(), 'utf8');
+  const backup = JSON.parse(text);
+  assert.equal(backup.app, 'PocketPal');
+  assert(!('pin' in backup.data));
+  assert.deepEqual(backup.data.profiles, (await a.get()).profiles);
+
+  await a.page.evaluate(() => { addMoney(P(), 500, 'Later'); save(); render(); });
+  const changed = await a.get();
+  await upload(a, text);
+  await a.page.locator('#dlg[open]').waitFor();
+  assert.equal(await a.page.locator('#dlg i').count(), 0);
+  await a.fill('pin', '9999'); await a.submit();
+  assert.match(await a.page.locator('#dlg .err').textContent(), /Wrong PIN/);
+  assert.deepEqual(await a.get(), changed);
+  await a.fill('pin', '1234'); await a.submit();
+  const restored = await a.get();
+  assert.deepEqual(restored.profiles, backup.data.profiles);
+  assert.equal(restored.limit, 1000);
+  assert.equal(restored.pin, '1234');
+  await a.page.reload();
+  assert.deepEqual((await a.get()).profiles, backup.data.profiles);
+  for (const tab of ['home', 'buys', 'coach', 'goals', 'plan']) await a.click('go', tab);
+
+  const fresh = await open();
+  await upload(fresh, text);
+  await fresh.page.locator('#dlg[open]').waitFor();
+  await fresh.submit();
+  assert.deepEqual((await fresh.get()).profiles, backup.data.profiles);
+  assert.equal((await fresh.get()).pin, null);
+});
+
+ui('invalid or cancelled imports and failed saves leave existing data unchanged', async () => {
+  const a = await open(state([kid()]));
+  await a.click('go', 'settings');
+  const before = await a.get();
+  await upload(a, '{broken');
+  await a.page.waitForFunction(() => document.querySelector('#toast').textContent.includes('not a PocketPal backup'));
+  assert.deepEqual(await a.get(), before);
+  const bad = plain(state([backupProfile()]));
+  bad.profiles[0].jars.savings = 0;
+  await upload(a, bad);
+  await a.page.waitForFunction(() => document.querySelector('#toast').textContent.includes('goals with more money'));
+  assert.deepEqual(await a.get(), before);
+
+  const good = plain(state([backupProfile()]));
+  await upload(a, good);
+  await a.page.locator('#dlg[open]').waitFor();
+  await a.page.click('#dlg [data-x]');
+  assert.deepEqual(await a.get(), before);
+
+  await upload(a, good);
+  await a.page.locator('#dlg[open]').waitFor();
+  await a.page.evaluate(() => {
+    window.realSet = Storage.prototype.setItem;
+    Storage.prototype.setItem = function () { throw new Error('QuotaExceededError'); };
+  });
+  await a.submit();
+  assert.match(await a.page.locator('#dlg .err').textContent(), /could not save/);
+  await a.page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
+  assert.deepEqual(await a.get(), before);
+  assert.equal(await a.page.evaluate(() => P().name), 'Sam');
+  await a.page.click('#dlg [data-x]');
+
+  const [download] = await Promise.all([a.page.waitForEvent('download'), a.click('exportBackup')]);
+  assert(download.suggestedFilename().endsWith('.json'));
+
+  const legacy = plain(good);
+  legacy.pin = '9999';
+  legacy.profiles[0].jars.giving = 100;
+  await upload(a, legacy);
+  await a.page.locator('#dlg[open]').waitFor();
+  await a.submit();
+  const after = await a.get();
+  assert.equal(after.profiles[0].jars.savings, good.profiles[0].jars.savings + 100);
+  assert.equal(after.pin, null);
+});
+
 async function main() {
   let failed = 0, passed = 0;
   try {
