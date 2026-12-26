@@ -353,6 +353,43 @@ ui('invalid URL entries and entries without a profile do nothing', async () => {
   assert.equal(await b.get(), null);
 });
 
+ui('big-purchase warnings belong to one profile and disappear on erase-all', async () => {
+  const one = kid(5000, 2000, 'One'), two = kid(5000, 2000, 'Two');
+  const a = await open(state([one, two], { pin: '1234' }), { query: '?pay=15&name=First%20toy' });
+  assert.match(await a.page.locator('.warncard').textContent(), /First toy/);
+  const sw = async id => { await a.click('go', 'home'); await a.click('go', 'settings'); await a.click('switch', id); await a.click('go', 'home'); };
+  await sw(two.id);
+  assert.equal(await a.page.locator('.warncard').count(), 0);
+  await a.click('go', 'buys');
+  assert.equal(await a.page.locator('.warncard').count(), 0);
+  await a.click('buy'); await a.fill('name', 'Second toy'); await a.fill('price', '15'); await a.submit();
+  assert.match(await a.page.locator('.warncard').textContent(), /Second toy/);
+  await a.page.reload();
+  assert.match(await a.page.locator('.warncard').textContent(), /Second toy/);
+  await a.click('dismissWarn');
+  assert.equal(await a.page.locator('.warncard').count(), 0);
+  await sw(one.id);
+  assert.match(await a.page.locator('.warncard').textContent(), /First toy/);
+  await a.click('go', 'settings'); await a.click('reset');
+  await a.fill('pin', '0000'); await a.submit();
+  assert(await a.page.evaluate(() => localStorage.getItem('pocketpal.warn')));
+  await a.fill('pin', '1234'); await a.submit();
+  assert.equal(await a.page.evaluate(() => localStorage.getItem('pocketpal.warn')), null);
+  await a.click('demo');
+  assert.equal(await a.page.locator('.warncard').count(), 0);
+  await a.page.reload();
+  assert.equal(await a.page.locator('.warncard').count(), 0);
+});
+
+ui('an older warning is kept for the active profile only', async () => {
+  const one = kid(5000, 2000, 'One'), two = kid(5000, 2000, 'Two');
+  const legacy = { name: 'Old toy', price: 1500, title: 'Consider waiting', why: ['A big purchase.'], tip: 'Wait a bit.', at: Date.now() };
+  const a = await open(state([one, two], { active: two.id }), { extra: { 'pocketpal.warn': legacy } });
+  assert.match(await a.page.locator('.warncard').textContent(), /Old toy/);
+  await a.click('go', 'settings'); await a.click('switch', one.id); await a.click('go', 'home');
+  assert.equal(await a.page.locator('.warncard').count(), 0);
+});
+
 async function main() {
   let failed = 0, passed = 0;
   try {

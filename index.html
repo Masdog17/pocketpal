@@ -144,9 +144,15 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KEY='pocketpal.v1',blank=()=>({v:1,updatedAt:0,active:null,profiles:[],pin:null,limit:0});
 let S=blank(),tab='home',unlocked=false,result=null,cloud=null,cloudState='loading';
-let warn=null;try{warn=JSON.parse(localStorage.getItem('pocketpal.warn'))}catch(e){}
 try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.v===1)S=tidy(x)}catch(e){}
 const P=()=>S.profiles.find(p=>p.id===S.active)||S.profiles[0];
+/* each kid has their own big-purchase warning, saved under the same key */
+let warns=Object.create(null);
+function saveWarns(){try{if(Object.keys(warns).length)localStorage.setItem('pocketpal.warn',JSON.stringify({byProfile:warns}));else localStorage.removeItem('pocketpal.warn')}catch(e){}}
+try{const w=JSON.parse(localStorage.getItem('pocketpal.warn'));
+ if(w&&w.byProfile&&typeof w.byProfile==='object'){S.profiles.forEach(p=>{if(Object.prototype.hasOwnProperty.call(w.byProfile,p.id))warns[p.id]=w.byProfile[p.id]})}
+ else if(w&&typeof w==='object'&&w.title&&Array.isArray(w.why)){const p=P();if(p)warns[p.id]=w}
+ saveWarns()}catch(e){warns=Object.create(null)}
 let chain=Promise.resolve();
 function push(){if(!cloud)return;const copy=JSON.parse(JSON.stringify(S));chain=chain.then(()=>cloud.set(copy)).then(()=>setCloud('on'),()=>setCloud('error'))}
 let localOK=true;
@@ -178,7 +184,7 @@ const btn=(a,t,c='',id='')=>`<button type="button" class="${c}" data-a="${a}" da
 const ICON={home:'<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>',buys:'<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6"/>',coach:'<path d="M4 4h16v12H9l-5 4zM9 10h.01M12 10h.01M15 10h.01"/>',goals:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',plan:'<path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4"/>'};
 const TABS=[['home','Home'],['buys','Purchases'],['coach','AI Coach'],['goals','Goals'],['plan','Allowance']];
 const nice=s=>pd(s).toLocaleDateString('en-US',{month:'short',day:'numeric'});
-const warnCard=()=>warn?`<div class="warncard" role="alert"><h2>⚠ That was a big purchase</h2><p><b>${esc(warn.name)}</b> · ${money(warn.price)} — ${esc(warn.title.toLowerCase())}.</p><ul>${warn.why.map(w=>`<li>${esc(w)}</li>`).join('')}</ul><p><b>Tip:</b> ${esc(warn.tip)}</p>${btn('dismissWarn','Got it','wide')}</div>`:'';
+const warnCard=()=>{const p=P(),warn=p&&warns[p.id];return warn?`<div class="warncard" role="alert"><h2>⚠ That was a big purchase</h2><p><b>${esc(warn.name)}</b> · ${money(warn.price)} — ${esc(warn.title.toLowerCase())}.</p><ul>${warn.why.map(w=>`<li>${esc(w)}</li>`).join('')}</ul><p><b>Tip:</b> ${esc(warn.tip)}</p>${btn('dismissWarn','Got it','wide')}</div>`:'';};
 const alertState=()=>{const n='Notification' in window?Notification.permission:'none';
  return n==='granted'?'<p><b>✓ Phone notifications are on.</b></p>':n==='denied'?'<p class="mut">Notifications are blocked. Turn them on in your phone\'s Settings, under Notifications, then PocketPal.</p>':(n==='none'?'<p class="mut">For a phone notification too, add PocketPal to your Home Screen first, then open it from there.</p>':'')+btn('alerts','Turn on notifications','wide sec')};
 const txRow=(t,del)=>{const out=t.type==='purchase'||t.type==='gift';return`<div class="item row"><div><b>${esc(t.name)}</b><div class="mut">${nice(t.date)}${t.cat?' · '+t.cat+' · '+(t.want?'Want':'Need'):''}${t.from==='savings'?' · from goal':''}${t.parts&&Object.keys(t.parts).some(j=>j!=='spending')?' · paid with '+Object.entries(t.parts).map(([j,v])=>money(v)+' '+JN[j]).join(', '):''}</div></div><div style="text-align:right;white-space:nowrap"><b>${out?'−':t.type==='move'?'':'+'}${money(t.amt)}</b>${del&&out?'<br>'+btn('undo','Remove','link',t.id):''}</div></div>`};
@@ -237,12 +243,12 @@ function notify(title,body){if(!('Notification' in window)||Notification.permiss
  const plainNote=()=>{try{new Notification(title,o)}catch(e){}};
  if(navigator.serviceWorker&&navigator.serviceWorker.getRegistration)navigator.serviceWorker.getRegistration().then(r=>r?r.showNotification(title,o):plainNote()).catch(plainNote);else plainNote()}
 /* a purchase the coach would not have said yes to gets a warning */
-function flagBig(v,name,price){if(!v||v.level<1)return false;warn={name,price,title:v.title,why:v.why,tip:v.tip,at:Date.now()};
- try{localStorage.setItem('pocketpal.warn',JSON.stringify(warn))}catch(e){}
+function flagBig(v,name,price,p=P()){if(!v||v.level<1)return false;warns[p.id]={name,price,title:v.title,why:v.why,tip:v.tip,at:Date.now()};
+ saveWarns();
  notify('PocketPal: big purchase',name+' cost '+money(price)+'. '+v.why[0]);return true}
 /* a purchase at or above the parent's limit waits for approval */
 function buyOrAsk(p,b){if(S.limit&&b.price>=S.limit&&!unlocked){if(!b.name.trim())fail('What did you buy?');if(b.price>total(p))fail(tooMuch(p));if(b.date>today())fail('Pick today or an earlier date.');p.requests.push({id:uid(),...b});return'Sent to a parent to approve'}const over=b.price-p.jars.spending;let v=null;try{v=coach(p,b.name,b.price,b.want)}catch(e){}purchase(p,b);
- if(flagBig(v,b.name.trim(),b.price))return'⚠ Saved, but that was a big purchase'+(over>0?'. '+money(over)+' came from your other money.':'');
+ if(flagBig(v,b.name.trim(),b.price,p))return'⚠ Saved, but that was a big purchase'+(over>0?'. '+money(over)+' came from your other money.':'');
  return over>0?'Saved. '+money(over)+' came from your other money.':'Purchase saved'}
 const buyForm=(v={})=>form('Add a purchase',field('name','Item name',v.name,'maxlength="40"')+amt('price','Price',v.price?plain(v.price):'')+field('date','Date',today(),`type="date" max="${today()}"`)+select('cat','Category',CATS.map(c=>[c,c]),'Other')+select('want','Want or need?',[[1,'Want'],[0,'Need']],v.want===false?0:1),'Save',f=>{const msg=buyOrAsk(P(),{name:f.name,price:cents(f.price),date:f.date,cat:f.cat,want:f.want==='1'});result=null;return msg});
 function goalForm(g,v={}){form(g?'Edit goal':'New savings goal',field('name','Goal name',g?.name??v.name,'maxlength="30" placeholder="New bicycle"')+amt('target','Target price',g?plain(g.target):v.price?plain(v.price):'')+(g?'<label><input type="checkbox" name="del" style="width:auto"> Delete this goal (its money stays in Savings)</label>':''),'Save',f=>{const p=P();
@@ -272,7 +278,7 @@ editAllowance(){const a=P().allowance;form('Allowance plan',amt('a','How much ea
  Object.assign(x,{amt:c,freq:f.freq,days:f.freq==='custom'?days:x.days,next:f.next,pct});return'Plan saved'})},
 unlock(){form(S.pin?'Enter PIN':'Create a PIN',field('pin','4-digit PIN','','type="password" inputmode="numeric" maxlength="4"'),'Continue',f=>{if(!/^\d{4}$/.test(f.pin))fail('Use 4 numbers.');if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S.pin=f.pin;unlocked=true;return''})},
 lock(){unlocked=false;A.go('home')},
-dismissWarn(){warn=null;try{localStorage.removeItem('pocketpal.warn')}catch(e){}render()},
+dismissWarn(){delete warns[P().id];saveWarns();render()},
 alerts(){if(!('Notification' in window)){toast('Notifications need PocketPal on your Home Screen first');return}
  Notification.requestPermission().then(r=>{render();if(r==='granted'){toast('Notifications on');notify('PocketPal','Purchase alerts are on. You\'ll hear from me if a purchase looks too big.')}else toast('Notifications not allowed')}).catch(()=>toast('Could not turn on notifications'))},
 limit(){form('Approval rule',amt('a','Ask a parent for purchases of this much or more (0 = off)',plain(S.limit)),'Save',f=>{const c=cents(f.a);if(!(c>=0))fail('Enter an amount.');S.limit=c;return'Saved'})},
@@ -283,7 +289,7 @@ adjust(){form('Correct a balance',select('j','Jar',jarOpts(),'spending')+amt('a'
 switch(id){unlocked=false;act(()=>{S.active=id;result=null},'Switched')},
 newProfile(){form('Add a kid',field('name','Nickname','','maxlength="20"')+amt('a','Money they have now','0'),'Add',f=>{const n=f.name.trim(),c=cents(f.a);if(!n)fail('Add a nickname.');if(!(c>=0))fail('Enter an amount.');const p=newProfile(n,c,PCT);S.profiles.push(p);S.active=p.id;result=null;return'Profile added'})},
 rename(){form('Rename',field('name','Nickname',P().name,'maxlength="20"'),'Save',f=>{if(!f.name.trim())fail('Add a nickname.');P().name=f.name.trim();return'Saved'})},
-reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S=blank();tab='home';result=null;unlocked=false;return'Erased'})}
+reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S=blank();tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();try{localStorage.removeItem('pocketpal.auto')}catch(e){}return'Erased'})}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.id)});
 document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!=='coachForm')return;e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
