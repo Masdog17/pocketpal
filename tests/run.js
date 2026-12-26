@@ -400,7 +400,7 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     await other.put('./other', new Response('keep me'));
   });
   const current = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-  assert.match(current, /pocketpal-v8/);
+  assert.match(current, /pocketpal-v9/);
   serverInfo.state.overrides['sw.js'] = current + '\n/* test update */\n';
   await a.page.evaluate(async () => {
     const reg = await navigator.serviceWorker.getRegistration();
@@ -416,16 +416,16 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     });
   });
   const keys = await a.page.evaluate(() => caches.keys());
-  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v8']);
+  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v9']);
 
   // Put an older cache ahead of the current one to check offline lookup order.
   await a.page.evaluate(async () => {
-    const cur = await caches.open('pocketpal-v8');
+    const cur = await caches.open('pocketpal-v9');
     const saved = await Promise.all((await cur.keys()).map(async k => [k, await cur.match(k)]));
-    await caches.delete('pocketpal-v8');
+    await caches.delete('pocketpal-v9');
     const old = await caches.open('pocketpal-v6');
     await old.put('./', new Response('old version', { headers: { 'Content-Type': 'text/html' } }));
-    const restored = await caches.open('pocketpal-v8');
+    const restored = await caches.open('pocketpal-v9');
     for (const [k, v] of saved) await restored.put(k, v);
   });
   await a.context.setOffline(true);
@@ -878,6 +878,88 @@ ui('optional purchase reminder appears after the chosen days and supports quick 
   await a.page.reload();
   assert.equal(await a.page.locator('#purchaseReminder').count(), 0);
   await a.page.evaluate(() => readBackup(JSON.stringify(S)));
+});
+
+
+ui('wrong PIN delays are shared by every PIN entry point and survive reloads', async () => {
+  const p = kid(1000, 1000);
+  p.autoPending = [{ id: 'pending1', name: 'Toy', price: 5000, date: '2026-12-26', cat: 'Toys', want: true, reason: 'Not enough money.' }];
+  const a = await open(state([p], { pin: '1234' }));
+  let now = new Date('2026-12-26T12:00:00-08:00').getTime();
+  await a.page.clock.install({ time: new Date(now) });
+  await a.page.reload();
+
+  const close = async () => { if (await a.page.locator('#dlg').evaluate(d => d.open)) await a.page.locator('#dlg [data-x]').click(); };
+  const settings = async () => { await close(); await a.click('go', 'home'); await a.click('go', 'settings'); };
+  const entries = {
+    dashboard: async () => { await settings(); await a.click('go', 'parent'); await a.click('unlock'); },
+    erase: async () => { await settings(); await a.click('reset'); },
+    pair: async () => { await settings(); await a.click('relayOn'); },
+    export: async () => { await settings(); await a.click('exportBackup'); },
+    import: async () => {
+      await settings();
+      await upload(a, plain(state([kid(2000, 2000, 'Imported')])));
+      await a.page.locator('#dlg[open]').waitFor();
+    },
+    pending: async () => { await close(); await a.click('go', 'home'); await a.click('autoDrop'); }
+  };
+  const stored = () => a.page.evaluate(() => JSON.parse(localStorage.getItem('pocketpal.pinDelay')));
+  const attempt = async pin => {
+    await a.fill('pin', pin);
+    // Submit directly as well, to verify that the check itself blocks attempts while locked.
+    await a.page.locator('#dlg form').evaluate(f => f.requestSubmit());
+  };
+  const advance = async seconds => {
+    now += seconds * 1000;
+    await a.page.clock.setFixedTime(new Date(now));
+  };
+
+  await entries.dashboard(); await attempt('0000');
+  assert.match(await a.page.locator('#dlg .err').textContent(), /2 more tries/);
+  await entries.export(); await attempt('0000');
+  assert.match(await a.page.locator('#dlg .err').textContent(), /1 more try/);
+  await entries.import(); await attempt('0000');
+  assert(Math.abs((await stored()).until - now - 30000) < 2000);
+  assert.match(await a.page.locator('#pinCountdown').textContent(), /\d+ seconds/);
+
+  await a.page.reload();
+  const before = await a.get();
+  for (const [name, enter] of Object.entries(entries)) {
+    await enter();
+    assert.equal(await a.page.locator('#dlg form button:not([type])').isDisabled(), true, name);
+    assert.match(await a.page.locator('#pinCountdown').textContent(), /try the PIN again/, name);
+    await attempt('1234');
+    assert.match(await a.page.locator('#dlg .err').textContent(), /Try again in/, name);
+    assert.deepEqual(await a.get(), before, name);
+  }
+
+  // The countdown updates while the dialog stays open.
+  await advance(10);
+  await a.page.waitForFunction(() => /in (19|20|21) seconds/.test(document.querySelector('#pinCountdown')?.textContent || ''));
+
+  const delays = [60, 120, 300, 600, 900, 900];
+  await advance(22);
+  await a.page.waitForFunction(() => !document.querySelector('#dlg form button:not([type])').disabled);
+  const cycle = [entries.erase, entries.pair, entries.dashboard, entries.export, entries.import, entries.pending];
+  for (let i = 0; i < delays.length; i++) {
+    await cycle[i]();
+    await attempt('0000');
+    assert(Math.abs((await stored()).until - now - delays[i] * 1000) < 2000);
+    await advance(delays[i] + 2);
+  }
+
+  await entries.dashboard(); await attempt('1234');
+  assert.equal(await stored(), null);
+  assert.equal(await a.page.evaluate(() => unlocked), true);
+  assert.equal((await a.get()).pin, '1234');
+  assert.equal((await a.get()).pinDelay, undefined);
+
+  // Erasing all data removes the delay record.
+  await entries.erase(); await attempt('0000');
+  assert.equal((await stored()).fails, 1);
+  await attempt('1234');
+  assert.equal(await stored(), null);
+  assert.equal((await a.get()).profiles.length, 0);
 });
 
 async function main() {
