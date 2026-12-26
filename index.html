@@ -378,7 +378,7 @@ const backupFile=document.createElement('input');backupFile.type='file';backupFi
 backupFile.addEventListener('change',()=>{const f=backupFile.files[0];backupFile.value='';chooseBackup(f)});
 /* Automatic purchases: the Shortcut sends them to a relay, and this app collects them.
    Set RELAY_DEFAULT to the deployed relay address to fill it in for everyone. */
-const RELAY_DEFAULT='';
+const RELAY_DEFAULT='https://pocketpal-relay.masonatp17.workers.dev';
 const RELAY_KEY='pocketpal.relay';
 let relay={pairs:[],removed:[]};
 try{const x=JSON.parse(localStorage.getItem(RELAY_KEY));if(x&&Array.isArray(x.pairs)&&Array.isArray(x.removed))relay=x}catch(e){}

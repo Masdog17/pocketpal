@@ -400,7 +400,7 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     await other.put('./other', new Response('keep me'));
   });
   const current = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-  assert.match(current, /pocketpal-v10/);
+  assert.match(current, /pocketpal-v11/);
   serverInfo.state.overrides['sw.js'] = current + '\n/* test update */\n';
   await a.page.evaluate(async () => {
     const reg = await navigator.serviceWorker.getRegistration();
@@ -416,16 +416,16 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     });
   });
   const keys = await a.page.evaluate(() => caches.keys());
-  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v10']);
+  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v11']);
 
   // Put an older cache ahead of the current one to check offline lookup order.
   await a.page.evaluate(async () => {
-    const cur = await caches.open('pocketpal-v10');
+    const cur = await caches.open('pocketpal-v11');
     const saved = await Promise.all((await cur.keys()).map(async k => [k, await cur.match(k)]));
-    await caches.delete('pocketpal-v10');
+    await caches.delete('pocketpal-v11');
     const old = await caches.open('pocketpal-v6');
     await old.put('./', new Response('old version', { headers: { 'Content-Type': 'text/html' } }));
-    const restored = await caches.open('pocketpal-v10');
+    const restored = await caches.open('pocketpal-v11');
     for (const [k, v] of saved) await restored.put(k, v);
   });
   await a.context.setOffline(true);
