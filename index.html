@@ -63,6 +63,7 @@ const JN={savings:'Savings',spending:'Spending'};
 function tidy(S){S.profiles.forEach(p=>{['giving','investing'].forEach(o=>{p.jars.savings+=p.jars[o]||0;delete p.jars[o];const a=p.allowance.pct;a.savings+=a[o]||0;delete a[o];
  p.tx.forEach(t=>{if(t.from===o)t.from='savings';if(t.parts&&o in t.parts){t.parts.savings=(t.parts.savings||0)+t.parts[o];delete t.parts[o]}})});delete p.badges.give;
  const a=p.allowance;if(a.freq==='monthly'&&!monthDayOK(a.monthDay))a.monthDay=pd(a.next).getDate();
+ if(p.reminder===undefined)p.reminder={days:0,since:today(),dismissed:''};
  if(p.autoSeen===undefined)p.autoSeen=[];if(p.autoPending===undefined)p.autoPending=[]});return S}
 const CATS=['Games','Toys','Food','Clothes','Sports','Books','School','Other'];
 const uid=()=>Math.random().toString(36).slice(2,10);
@@ -193,6 +194,7 @@ function readBackup(text){let raw;try{raw=JSON.parse(text)}catch(e){fail('This f
   unique(p.requests);p.requests.forEach(r=>{check(str(r.name)&&cash(r.price)&&r.price>0&&date(r.date)&&CATS.includes(r.cat)&&typeof r.want==='boolean')});
   check(obj(p.badges));Object.keys(p.badges).forEach(k=>check(date(p.badges[k])));
   check(Number.isSafeInteger(p.waits)&&p.waits>=0);
+  if(has(p,'reminder'))check(obj(p.reminder)&&[0,1,2,3,7].includes(p.reminder.days)&&date(p.reminder.since)&&(p.reminder.dismissed===''||date(p.reminder.dismissed)));
   if(has(p,'autoSeen'))check(Array.isArray(p.autoSeen)&&p.autoSeen.every(id));
   if(has(p,'autoPending')){unique(p.autoPending);p.autoPending.forEach(e=>check(str(e.name)&&cash(e.price)&&e.price>0&&date(e.date)&&CATS.includes(e.cat)&&typeof e.want==='boolean'&&str(e.reason)));}
   p.tx.forEach(t=>{if(has(t,'autoId'))check(id(t.autoId))});
@@ -260,7 +262,7 @@ const goalCard=(g,full)=>{const done=g.saved>=g.target;return`<div class="${full
 
 const views={
 home(p){const t=total(p),recent=p.tx.filter(x=>x.type==='purchase').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,3),g=p.goals.filter(g=>!g.bought).slice(0,3);
- return`${warnCard()}${pendingAuto(p)}<div class="card hero"><div class="mut">Total balance</div><div class="big">${money(t)}</div><div class="mut">${t?Math.round(p.jars.savings/t*100):0}% of your money is saved</div></div>
+ return`${warnCard()}${pendingAuto(p)}${reminderCard(p)}<div class="card hero"><div class="mut">Total balance</div><div class="big">${money(t)}</div><div class="mut">${t?Math.round(p.jars.savings/t*100):0}% of your money is saved</div></div>
 <div class="grid"><div class="card"><div class="mut">Savings</div><div class="num">${money(p.jars.savings)}</div></div><div class="card"><div class="mut">To spend</div><div class="num">${money(p.jars.spending)}</div></div>
 </div>
 <div class="btns" style="margin:0 0 12px">${btn('addMoney','Add money')}${btn('move','Move','sec')}${btn('resplit','Re-split','sec')}</div>
@@ -271,7 +273,7 @@ buys(p){const all=p.tx.filter(t=>t.type==='purchase'),m=today().slice(0,7);
  const weeks=[5,4,3,2,1,0].map(i=>{const w=weekNo(today())-i;return{l:i?i+'w ago':'Now',v:sum(all.filter(t=>weekNo(t.date)===w))}}),max=Math.max(1,...weeks.map(w=>w.v));
  const wants=sum(all.filter(t=>t.want)),tot=sum(all),cats=CATS.map(c=>[c,sum(all.filter(t=>t.cat===c))]).filter(c=>c[1]).sort((a,b)=>b[1]-a[1]);
  const hist=p.tx.filter(t=>t.type!=='move').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at);
- return`${warnCard()}${pendingAuto(p)}${btn('buy','+ Add purchase','wide')}<div class="grid" style="margin-top:12px"><div class="card"><div class="mut">This month</div><div class="num">${money(sum(all.filter(t=>t.date.startsWith(m))))}</div></div><div class="card"><div class="mut">All time</div><div class="num">${money(tot)}</div></div></div>
+ return`${warnCard()}${pendingAuto(p)}${reminderCard(p)}<div class="btns">${btn('buy','+ Add purchase')}${btn('quickAdd','Quick add','sec')}</div><div class="grid" style="margin-top:12px"><div class="card"><div class="mut">This month</div><div class="num">${money(sum(all.filter(t=>t.date.startsWith(m))))}</div></div><div class="card"><div class="mut">All time</div><div class="num">${money(tot)}</div></div></div>
 <div class="card"><h2>Spending by week</h2><svg viewBox="0 0 312 140" width="100%" role="img" aria-label="${weeks.map(w=>w.l+' '+money(w.v)).join(', ')}">${weeks.map((w,i)=>{const h=w.v/max*90,x=i*52+10;return`<rect x="${x}" y="${110-h}" width="32" height="${Math.max(h,2)}" rx="5" fill="#12805c"/><text x="${x+16}" y="128" font-size="11" text-anchor="middle" fill="#62706b">${w.l}</text>${w.v?`<text x="${x+16}" y="${104-h}" font-size="10" text-anchor="middle" fill="#15211d">$${Math.round(w.v/100)}</text>`:''}`}).join('')}</svg>
 ${tot?`<div class="row mut"><span>Needs ${money(tot-wants)}</span><span>Wants ${money(wants)}</span></div>${bar((tot-wants)/tot)}`:''}${cats.map(c=>`<div class="row mut"><span>${c[0]}</span><span>${money(c[1])}</span></div>`).join('')}</div>
 <div class="card"><h2>History</h2>${hist.map(x=>txRow(x,true)).join('')||'<p class="mut">Your purchases and money added will show up here.</p>'}</div>`},
@@ -293,7 +295,7 @@ parent(p){if(!unlocked)return`<div class="card"><h2>Grown-ups only</h2><p class=
 ${btn('adjust','Correct a balance','wide sec')}${btn('newGoal','Help set a goal','wide sec')}</div>${btn('lock','Lock parent area','wide')}`},
 settings(p){return`<div class="card"><h2>Who's using PocketPal?</h2>${S.profiles.map(x=>`<div class="item row"><b>${esc(x.name)}</b>${x.id===p.id?'<span class="tag">Active</span>':btn('switch','Switch','sec',x.id)}</div>`).join('')}${btn('newProfile','+ Add a kid','wide sec')}${btn('rename','Rename '+esc(p.name),'wide sec')}</div>
 <div class="card"><h2>Parent controls</h2>${btn('go','Open parent dashboard','wide','parent')}</div>
-${relayCard(p)}<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you when a purchase uses a big chunk of your spending money or costs more than you have to spend.</p>${alertState()}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div><div class="card"><h2>Backup</h2><p class="mut">Save a copy of every kid's money and history, or bring back a saved copy. Keep the file somewhere private.</p><div class="btns">${btn('exportBackup','Export backup','sec')}${btn('importBackup','Import backup','sec')}</div></div>`}
+${relayCard(p)}${reminderSettings(p)}<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you when a purchase uses a big chunk of your spending money or costs more than you have to spend.</p>${alertState()}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div><div class="card"><h2>Backup</h2><p class="mut">Save a copy of every kid's money and history, or bring back a saved copy. Keep the file somewhere private.</p><div class="btns">${btn('exportBackup','Export backup','sec')}${btn('importBackup','Import backup','sec')}</div></div>`}
 };
 function render(){const p=P(),app=$('#app'),nav=$('#nav');
  if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form>${btn('importBackup','Import a backup','wide sec')}</div><p class="mut" id="sync">${syncText()}</p>`;return}
@@ -485,7 +487,39 @@ async function syncRelay(manual=false){
 }
 function disconnectAllRelay(){relayEpoch++;for(const pair of [...relay.pairs])retireRelay(pair)}
 
+/* Optional in-app reminder. iPhone web apps cannot schedule local notifications while closed. */
+function lastLoggedDay(p){const days=[];
+ const add=d=>{if(typeof d==='string'&&d<=today())days.push(d)};
+ p.tx.forEach(t=>{if(t.type==='purchase'){add(t.date);if(Number.isFinite(t.at))add(ymd(new Date(t.at)))}});
+ p.requests.forEach(r=>add(r.date));(p.autoPending||[]).forEach(e=>add(e.date));
+ return days.sort().at(-1)||p.reminder?.since||today()}
+function reminderCard(p){const r=p.reminder;if(!r||!r.days||r.dismissed===today())return'';
+ const n=daysAgo(lastLoggedDay(p));if(n<r.days)return'';
+ return `<div class="card" id="purchaseReminder"><h2>Did you buy anything lately?</h2><p class="mut">No purchases have been logged for ${n===1?'1 day':n+' days'}. Add anything you forgot, like cash purchases.</p>
+ <div class="btns">${btn('quickAdd','Quick add')}${btn('reminderDone','Nothing to add','sec')}</div></div>`}
+function reminderSettings(p){const r=p.reminder;
+ return `<div class="card"><h2>Purchase reminders</h2><p class="mut">${r&&r.days?'On for '+esc(p.name)+': PocketPal asks when no purchase has been logged for '+r.days+(r.days===1?' day.':' days.'):'Off for '+esc(p.name)+'.'}</p>
+ <p class="mut">Reminders appear inside PocketPal when you open it. For a daily phone reminder, create a Time of Day automation in the iPhone Shortcuts app.</p>
+ ${btn('reminderSet',r&&r.days?'Change reminder':'Turn on reminders','wide sec')}</div>`}
+
 const A={
+reminderSet(){const p=P(),r=p.reminder||{};
+ form('Purchase reminders','<p class="mut">PocketPal will ask about purchases when you open the app.</p>'+select('days','Remind me',[[0,'Off'],[1,'After 1 day without a purchase'],[2,'After 2 days without a purchase'],[3,'After 3 days without a purchase'],[7,'After 7 days without a purchase']],r.days||2),'Save',f=>{
+  const days=Number(f.days);if(![0,1,2,3,7].includes(days))fail('Pick a reminder.');
+  const x=S.profiles.find(x=>x.id===p.id);x.reminder={days,since:x.reminder&&x.reminder.days?x.reminder.since:today(),dismissed:''};
+  return days?'Reminders are on':'Reminders are off'})},
+reminderDone(){act(()=>{P().reminder.dismissed=today()},'Okay, see you next time')},
+quickAdd(){const p=P(),recent=[],seen=new Set();
+ [...p.tx].reverse().forEach(t=>{if(t.type==='purchase'&&!t.goalId&&recent.length<4&&!seen.has(t.name)){seen.add(t.name);recent.push(t)}});
+ form('Quick add',amt('price','How much did you spend?')+field('name','What did you buy? (optional)','','maxlength="40" placeholder="Purchase"')+
+  (recent.length?'<p class="mut" style="margin-top:12px">Or tap a recent purchase to save it again:</p><div class="btns">'+recent.map(t=>btn('quickRepeat',esc(t.name)+' · '+money(t.amt),'sec',t.id)).join('')+'</div>':''),
+  'Save',f=>buyOrAsk(P(),{name:(f.name||'').trim()||'Purchase',price:cents(f.price),date:today(),cat:'Other',want:true}))},
+quickRepeat(id){const p=P(),t=p.tx.find(t=>t.id===id);if(!t)return;
+ try{const before=JSON.stringify(S);let msg;
+  try{msg=buyOrAsk(p,{name:t.name,price:t.amt,date:today(),cat:t.cat||'Other',want:t.want!==false})}
+  catch(e){S=JSON.parse(before);throw e}
+  $('#dlg').close();act(()=>{},msg);
+ }catch(e){$('#dlg .err').textContent=e.message}},
 relayOn(id){parentGate('Connect iPhone',()=>connectRelay(id))},
 relayShow(id){parentGate('Show pairing code',()=>showRelay(id))},
 relaySync(){syncRelay(true)},
@@ -569,7 +603,7 @@ if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(
 window.addEventListener('focus',()=>syncRelay());
 window.addEventListener('online',()=>syncRelay());
 window.addEventListener('pageshow',e=>{if(e.persisted)syncRelay()});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncRelay()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(P()&&(tab==='home'||tab==='buys'))relayRender();syncRelay()}});
 $('#dlg').addEventListener('close',()=>{if(relayWaiting){relayWaiting=false;setTimeout(()=>syncRelay(),0)}});
 setInterval(()=>{if(document.visibilityState==='visible'&&(relay.pairs.length||relay.removed.length))syncRelay()},60000);
 syncRelay();

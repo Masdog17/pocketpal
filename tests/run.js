@@ -828,6 +828,58 @@ ui('disconnecting and erasing remove relay data, including after going offline',
   assert.deepEqual(a.errors.filter(e => !e.includes(relay.url)), []);
 }));
 
+
+ui('optional purchase reminder appears after the chosen days and supports quick add', async () => {
+  const p = kid(5000, 5000);
+  buy(p, 300, { name: '<i>Snack</i>', date: '2026-12-23', cat: 'Food' });
+  p.tx[0].at = new Date('2026-12-23T12:00:00-08:00').getTime();
+  const other = kid(1000, 1000, 'Other');
+  const a = await open(state([p, other], { limit: 1000 }), { time: '2026-12-26T12:00:00-08:00' });
+  assert.equal(await a.page.locator('#purchaseReminder').count(), 0);
+
+  await a.click('go', 'settings'); await a.click('reminderSet');
+  await a.page.selectOption('#dlg [name=days]', '3'); await a.submit();
+  await a.page.reload();
+  assert.match(await a.page.locator('#purchaseReminder').textContent(), /3 days/);
+
+  await a.click('reminderDone');
+  assert.equal(await a.page.locator('#purchaseReminder').count(), 0);
+  await a.page.reload();
+  assert.equal(await a.page.locator('#purchaseReminder').count(), 0);
+
+  await a.page.clock.setFixedTime(new Date('2026-12-27T12:00:00-08:00'));
+  await a.page.reload();
+  assert.equal(await a.page.locator('#purchaseReminder').count(), 1);
+  await a.click('quickAdd');
+  assert.equal(await a.page.locator('#dlg i').count(), 0);
+  await a.click('quickRepeat');
+  let s = await a.get();
+  assert.equal(s.profiles[0].tx.at(-1).name, '<i>Snack</i>');
+  assert.equal(s.profiles[0].tx.at(-1).date, '2026-12-27');
+  assert.equal(await a.page.locator('#purchaseReminder').count(), 0);
+
+  await a.click('go', 'buys'); await a.click('quickAdd');
+  await a.fill('price', '12'); await a.submit();
+  s = await a.get();
+  assert.equal(s.profiles[0].requests.length, 1);
+  assert.equal(s.profiles[0].requests[0].name, 'Purchase');
+
+  await a.click('quickAdd'); await a.fill('price', '999'); await a.submit();
+  assert.match(await a.page.locator('#dlg .err').textContent(), /more than all your money/);
+  await a.page.click('#dlg [data-x]');
+
+  await a.click('go', 'home'); await a.click('go', 'settings');
+  await a.click('switch', other.id); await a.click('go', 'home');
+  assert.equal(await a.page.locator('#purchaseReminder').count(), 0);
+
+  await a.click('go', 'settings'); await a.click('switch', p.id); await a.click('reminderSet');
+  await a.page.selectOption('#dlg [name=days]', '0'); await a.submit();
+  await a.page.clock.setFixedTime(new Date('2027-01-10T12:00:00-08:00'));
+  await a.page.reload();
+  assert.equal(await a.page.locator('#purchaseReminder').count(), 0);
+  await a.page.evaluate(() => readBackup(JSON.stringify(S)));
+});
+
 async function main() {
   let failed = 0, passed = 0;
   try {
