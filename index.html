@@ -60,7 +60,8 @@ const JARS=['savings','spending'];
 const JN={savings:'Savings',spending:'Spending'};
 /* older saves had Giving and Investing jars: fold them into Savings */
 function tidy(S){S.profiles.forEach(p=>{['giving','investing'].forEach(o=>{p.jars.savings+=p.jars[o]||0;delete p.jars[o];const a=p.allowance.pct;a.savings+=a[o]||0;delete a[o];
- p.tx.forEach(t=>{if(t.from===o)t.from='savings';if(t.parts&&o in t.parts){t.parts.savings=(t.parts.savings||0)+t.parts[o];delete t.parts[o]}})});delete p.badges.give});return S}
+ p.tx.forEach(t=>{if(t.from===o)t.from='savings';if(t.parts&&o in t.parts){t.parts.savings=(t.parts.savings||0)+t.parts[o];delete t.parts[o]}})});delete p.badges.give;
+ const a=p.allowance;if(a.freq==='monthly'&&!monthDayOK(a.monthDay))a.monthDay=pd(a.next).getDate()});return S}
 const CATS=['Games','Toys','Food','Clothes','Sports','Books','School','Other'];
 const uid=()=>Math.random().toString(36).slice(2,10);
 const money=c=>(c<0?'-':'')+'$'+(Math.abs(c)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -84,8 +85,11 @@ function newProfile(name,start,pct){const p={id:uid(),name,jars:split(start,pct)
  if(start)log(p,{type:'add',amt:start,name:'Starting money',split:{...p.jars}});return p}
 function addMoney(p,amt,name,type='add'){need(amt);const s=split(amt,p.allowance.pct);JARS.forEach(j=>p.jars[j]+=s[j]);log(p,{type,amt,name,split:s,verified:false});return s}
 function period(a){return a.freq==='weekly'?7:a.freq==='biweekly'?14:a.freq==='custom'?a.days:0}
-function nextPay(a,from){if(a.freq!=='monthly')return addDays(from,period(a));const d=pd(from),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+1);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return ymd(d)}
-function payday(p){const a=p.allowance;need(a.amt,'allowance amount');addMoney(p,a.amt,'Allowance','allowance');a.next=nextPay(a,a.next>today()?a.next:today())}
+const monthDayOK=d=>Number.isInteger(d)&&d>=1&&d<=31;
+function nextPay(a,from){if(a.freq!=='monthly')return addDays(from,period(a));const d=pd(from),day=monthDayOK(a.monthDay)?a.monthDay:d.getDate();d.setDate(1);d.setMonth(d.getMonth()+1);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return ymd(d)}
+function payday(p){const a=p.allowance;need(a.amt,'allowance amount');addMoney(p,a.amt,'Allowance','allowance');
+ if(a.freq==='monthly'&&!monthDayOK(a.monthDay))a.monthDay=pd(a.next).getDate();
+ a.next=nextPay(a,a.next>today()?a.next:today())}
 /* already-bought items: use Spending first, then other money, goal money last */
 function takeFor(p,price){const parts={},cuts=[];let left=price;
  const take=(j,max)=>{const x=Math.min(left,max);if(x>0){p.jars[j]-=x;parts[j]=(parts[j]||0)+x;left-=x}return Math.max(x,0)};
@@ -275,7 +279,10 @@ coachGoal(){goalForm(null,result)},
 payday(){const a=P().allowance;form('Got your allowance?',`<p>Add ${money(a.amt)} and split it into your jars.</p>`+(a.next>today()?`<p class="mut">Your next payment isn't due until ${nice(a.next)}.</p>`:''),'Add it',()=>{payday(P());return'Allowance added'})},
 editAllowance(){const a=P().allowance;form('Allowance plan',amt('a','How much each time?',a.amt?plain(a.amt):'')+select('freq','How often?',[['weekly','Weekly'],['biweekly','Every two weeks'],['monthly','Monthly'],['custom','Custom']],a.freq)+field('days','Days between payments (custom only)',a.days,'inputmode="numeric"')+field('next','Next payment date',a.next,'type="date"')+JARS.map(j=>field(j,JN[j]+' %',a.pct[j],'inputmode="numeric"')).join(''),'Save plan',f=>{const x=P().allowance,c=cents(f.a),pct=Object.fromEntries(JARS.map(j=>[j,/^\d+$/.test(f[j].trim())?+f[j]:NaN])),s=JARS.reduce((t,j)=>t+pct[j],0);need(c,'allowance amount');
  if(s!==100)fail('Percentages must be whole numbers that add to 100'+(isNaN(s)?'.':'. They add to '+s+'.'));const days=+f.days;if(f.freq==='custom'&&!(Number.isInteger(days)&&days>=1&&days<=365))fail('Days must be from 1 to 365.');if(!f.next)fail('Pick a date.');
- Object.assign(x,{amt:c,freq:f.freq,days:f.freq==='custom'?days:x.days,next:f.next,pct});return'Plan saved'})},
+ const keepDay=x.freq==='monthly'&&f.freq==='monthly'&&f.next===x.next&&monthDayOK(x.monthDay);
+ Object.assign(x,{amt:c,freq:f.freq,days:f.freq==='custom'?days:x.days,next:f.next,pct});
+ if(f.freq==='monthly'){if(!keepDay)x.monthDay=pd(f.next).getDate()}else delete x.monthDay;
+ return'Plan saved'})},
 unlock(){form(S.pin?'Enter PIN':'Create a PIN',field('pin','4-digit PIN','','type="password" inputmode="numeric" maxlength="4"'),'Continue',f=>{if(!/^\d{4}$/.test(f.pin))fail('Use 4 numbers.');if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S.pin=f.pin;unlocked=true;return''})},
 lock(){unlocked=false;A.go('home')},
 dismissWarn(){delete warns[P().id];saveWarns();render()},

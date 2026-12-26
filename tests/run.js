@@ -436,6 +436,49 @@ ui('service worker removes old PocketPal caches and serves the current app offli
   assert.deepEqual(a.errors.filter(e => !/ERR_INTERNET_DISCONNECTED/.test(e)), []);
 });
 
+test('monthly allowance remembers the original day through short months and leap years', () => {
+  const a = { freq: 'monthly', monthDay: 31 };
+  let d = '2027-01-31';
+  const seen = [];
+  for (let i = 0; i < 12; i++) { d = L.nextPay(a, d); seen.push(d); }
+  assert.deepEqual(seen, ['2027-02-28','2027-03-31','2027-04-30','2027-05-31','2027-06-30','2027-07-31','2027-08-31','2027-09-30','2027-10-31','2027-11-30','2027-12-31','2028-01-31']);
+  assert.equal(L.nextPay(a, '2028-01-31'), '2028-02-29');
+  assert.equal(L.nextPay({ freq: 'monthly', monthDay: 30 }, '2028-02-29'), '2028-03-30');
+  assert.equal(L.nextPay({ freq: 'weekly' }, '2027-01-31'), '2027-02-07');
+  assert.equal(L.nextPay({ freq: 'biweekly' }, '2027-01-31'), '2027-02-14');
+  assert.equal(L.nextPay({ freq: 'custom', days: 3 }, '2027-01-31'), '2027-02-03');
+
+  const p = kid();
+  Object.assign(p.allowance, { amt: 1000, freq: 'monthly', next: '2027-01-31' });
+  const s = L.tidy(state([p]));
+  assert.equal(s.profiles[0].allowance.monthDay, 31);
+  p.allowance.freq = 'weekly';
+  delete p.allowance.monthDay;
+  L.tidy(s);
+  assert.equal(p.allowance.monthDay, undefined);
+});
+
+ui('monthly allowance keeps its day across payments, reloads and plan edits', async () => {
+  const p = kid();
+  Object.assign(p.allowance, { amt: 1000, freq: 'monthly', next: '2027-01-31' });
+  const a = await open(state([p]), { time: '2027-01-31T12:00:00-08:00' });
+  const pay = async () => { await a.click('go', 'plan'); await a.click('payday'); await a.submit(); return (await a.get()).profiles[0].allowance; };
+  assert.equal((await pay()).next, '2027-02-28');
+  await a.page.reload();
+  await a.click('go', 'plan'); await a.click('editAllowance'); await a.fill('a', '12'); await a.submit();
+  assert.equal((await a.get()).profiles[0].allowance.monthDay, 31);
+  await a.page.clock.setFixedTime(new Date('2027-02-28T12:00:00-08:00'));
+  assert.equal((await pay()).next, '2027-03-31');
+  await a.page.clock.setFixedTime(new Date('2027-04-02T12:00:00-07:00'));
+  assert.equal((await pay()).next, '2027-05-31');
+  await a.click('editAllowance'); await a.fill('next', '2027-05-15'); await a.submit();
+  assert.equal((await a.get()).profiles[0].allowance.monthDay, 15);
+  assert.equal((await pay()).next, '2027-06-15');
+  await a.click('editAllowance'); await a.page.selectOption('#dlg [name=freq]', 'weekly'); await a.submit();
+  assert.equal((await a.get()).profiles[0].allowance.monthDay, undefined);
+  assert.equal((await pay()).next, '2027-06-22');
+});
+
 async function main() {
   let failed = 0, passed = 0;
   try {
