@@ -1,0 +1,20 @@
+{
+  "name": "pocketpal-relay",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "QUEUES", "class_name": "PurchaseQueue" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PurchaseQueue"] }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://masdog17.github.io"
+  },
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "4311", "simple": { "limit": 120, "period": 60 } },
+    { "name": "PAIR_LIMIT", "namespace_id": "4312", "simple": { "limit": 10, "period": 60 } }
+  ],
+  // Don't keep request logs containing children's purchase activity.
+  "observability": { "enabled": false }
+}

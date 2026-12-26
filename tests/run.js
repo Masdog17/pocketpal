@@ -400,7 +400,7 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     await other.put('./other', new Response('keep me'));
   });
   const current = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-  assert.match(current, /pocketpal-v7/);
+  assert.match(current, /pocketpal-v8/);
   serverInfo.state.overrides['sw.js'] = current + '\n/* test update */\n';
   await a.page.evaluate(async () => {
     const reg = await navigator.serviceWorker.getRegistration();
@@ -416,16 +416,16 @@ ui('service worker removes old PocketPal caches and serves the current app offli
     });
   });
   const keys = await a.page.evaluate(() => caches.keys());
-  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v7']);
+  assert.deepEqual(keys.sort(), ['another-app-v1', 'pocketpal-v8']);
 
   // Put an older cache ahead of the current one to check offline lookup order.
   await a.page.evaluate(async () => {
-    const cur = await caches.open('pocketpal-v7');
+    const cur = await caches.open('pocketpal-v8');
     const saved = await Promise.all((await cur.keys()).map(async k => [k, await cur.match(k)]));
-    await caches.delete('pocketpal-v7');
+    await caches.delete('pocketpal-v8');
     const old = await caches.open('pocketpal-v6');
     await old.put('./', new Response('old version', { headers: { 'Content-Type': 'text/html' } }));
-    const restored = await caches.open('pocketpal-v7');
+    const restored = await caches.open('pocketpal-v8');
     for (const [k, v] of saved) await restored.put(k, v);
   });
   await a.context.setOffline(true);
@@ -491,7 +491,7 @@ function backupProfile(name = 'Backup kid') {
 }
 
 test('backup validation accepts normal and legacy data and rejects damaged data', () => {
-  const s = plain(state([backupProfile()], { limit: 1000 }));
+  const s = plain(L.tidy(state([backupProfile()], { limit: 1000 })));
   assert.deepEqual(plain(L.readBackup(JSON.stringify({ app: 'PocketPal', backupVersion: 1, data: s }))), s);
 
   const old = plain(s), p = old.profiles[0];
@@ -624,6 +624,209 @@ ui('invalid or cancelled imports and failed saves leave existing data unchanged'
   assert.equal(after.profiles[0].jars.savings, good.profiles[0].jars.savings + 100);
   assert.equal(after.pin, null);
 });
+
+
+async function withRelay(fn) {
+  const { startRelay } = require('./relay-server');
+  const relay = await startRelay();
+  try { await fn(relay); } finally { await relay.close(); }
+}
+async function connect(a, relay, pin) {
+  await a.click('go', 'home');
+  await a.click('go', 'settings');
+  await a.click('relayOn');
+  if (pin) { await a.fill('pin', pin); await a.submit(); }
+  await a.page.locator('#dlg [name=url]').waitFor();
+  await a.fill('url', relay.url);
+  await a.submit();
+  await a.page.locator('#relayCode').waitFor();
+  const code = await a.page.locator('#relayCode').inputValue();
+  await a.click('relayClose');
+  return a.page.evaluate(() => relay.pairs.at(-1));
+}
+async function settle(a) {
+  await a.page.evaluate(async () => {
+    await new Promise(r => setTimeout(r, 30));
+    if (relayBusy) await relayBusy;
+    await new Promise(r => setTimeout(r, 30));
+    if (relayBusy) await relayBusy;
+  });
+}
+
+ui('relay accepts Shortcut purchases, protects queues and rejects invalid data', async () => withRelay(async relay => {
+  const a = await open(state([kid()]));
+  const pair = await connect(a, relay);
+  assert.notEqual(pair.owner, pair.sender);
+
+  const one = await relay.post(pair.sender, { amount: '$1,234.50', merchant: 'Store', id: 'same-id' });
+  assert.equal(one.status, 201);
+  const dup = await relay.post(pair.sender, { amount: '1234.50', merchant: 'Store', id: 'same-id' });
+  assert.equal(dup.body.duplicate, true);
+  assert.equal((await relay.post(pair.sender, { amount: 5.25 })).status, 201);
+  for (const amount of ['-5', '0', 'abc', '1.234', '€5', '', null]) {
+    assert.equal((await relay.post(pair.sender, { amount })).status, 400, String(amount));
+  }
+  assert.equal((await relay.post(pair.sender, { amount: 5, currency: 'EUR' })).status, 400);
+  assert.equal((await relay.post('wrong', { amount: 5 })).status, 401);
+
+  const senderRead = await fetch(relay.url + '/v1/purchases', { headers: { Authorization: 'Bearer ' + pair.sender } });
+  assert.equal(senderRead.status, 401);
+  const senderDelete = await fetch(relay.url + '/v1/pair', { method: 'DELETE', headers: { Authorization: 'Bearer ' + pair.sender } });
+  assert.equal(senderDelete.status, 401);
+
+  const q = await relay.queue(pair);
+  assert.deepEqual(q.body.purchases.map(p => p.price), [123450, 525]);
+  assert.equal(q.body.purchases[1].name, 'Apple Cash purchase');
+
+  const stored = JSON.stringify([...relay.objects.values()].map(o => o.ctx.storage));
+  assert(!stored.includes(pair.sender));
+  for (const o of relay.objects.values()) {
+    const data = JSON.stringify(await o.ctx.storage.get('data'));
+    assert(!data.includes(pair.sender) && !data.includes(pair.owner));
+  }
+
+  const blocked = await relay.mod.default.fetch(new Request(relay.url + '/v1/purchases', {
+    headers: { Origin: 'https://other.example', Authorization: 'Bearer ' + pair.owner }
+  }), { ...relay.env, ALLOWED_ORIGINS: 'https://masdog17.github.io' });
+  assert.equal(blocked.status, 403);
+}));
+
+ui('paired app collects purchases on open and focus for the correct kid', async () => withRelay(async relay => {
+  const one = kid(5000, 2000, 'One'), two = kid(5000, 2000, 'Two');
+  const a = await open(state([one, two], { pin: '1234', limit: 3000 }));
+  await a.click('go', 'settings'); await a.click('relayOn');
+  await a.fill('pin', '0000'); await a.submit();
+  assert.match(await a.page.locator('#dlg .err').textContent(), /Wrong PIN/);
+  await a.page.click('#dlg [data-x]');
+
+  const pair = await connect(a, relay, '1234');
+  await a.click('relayShow');
+  assert.equal(await a.page.locator('#relayCode').count(), 0);
+  await a.fill('pin', '1234'); await a.submit();
+  await a.page.locator('#relayCode').waitFor();
+  await a.click('relayClose');
+
+  await a.click('switch', two.id);
+  await relay.post(pair.sender, { amount: '2.00', merchant: '<b>Snack</b>', date: '2026-12-25' });
+  await relay.post(pair.sender, { amount: '2.00', merchant: '<b>Snack</b>', date: '2026-12-25' });
+  await relay.post(pair.sender, { amount: '15.00', merchant: 'Big toy' });
+  await relay.post(pair.sender, { amount: '30.00', merchant: 'Needs approval' });
+  await relay.post(pair.sender, { amount: '500.00', merchant: 'Too expensive' });
+
+  await a.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await settle(a);
+  let s = await a.get();
+  let p = s.profiles[0];
+  assert.equal(s.profiles[1].tx.length, 0);
+  assert.equal(p.tx.filter(t => t.type === 'purchase').length, 3);
+  assert.equal(p.tx[0].date, '2026-12-25');
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.requests[0].name, 'Needs approval');
+  assert.equal(p.autoPending.length, 1);
+  assert.equal(p.autoPending[0].price, 50000);
+  assert.equal((await relay.queue(pair)).body.purchases.length, 0);
+
+  await a.click('switch', one.id);
+  await a.click('go', 'home');
+  assert.match(await a.page.locator('.warncard').textContent(), /Big toy/);
+  assert.match(await a.page.locator('#app').textContent(), /Purchases waiting to be saved/);
+  assert.equal(await a.page.locator('#app b b').count(), 0);
+
+  await relay.post(pair.sender, { amount: '1.00', merchant: 'On reopen' });
+  await a.page.reload(); await settle(a);
+  s = await a.get();
+  assert.equal(s.profiles[0].tx.filter(t => t.type === 'purchase').length, 4);
+
+  await a.page.evaluate(() => { addMoney(P(), 50000, 'Gift'); save(); render(); });
+  await a.click('autoRetry');
+  p = (await a.get()).profiles[0];
+  assert.equal(p.autoPending.length, 0);
+  assert.equal(p.requests.length, 2);
+
+  const backup = await a.page.evaluate(() => {
+    const copy = JSON.stringify(S);
+    readBackup(copy);
+    return copy;
+  });
+  assert(backup.includes('autoSeen'));
+  await a.click('go', 'settings');
+  const [dl] = await Promise.all([
+    a.page.waitForEvent('download'),
+    (async () => { await a.click('exportBackup'); await a.fill('pin', '1234'); await a.submit(); })()
+  ]);
+  const exported = require('fs').readFileSync(await dl.path(), 'utf8');
+  assert(!exported.includes(pair.owner) && !exported.includes(pair.sender));
+
+  // Existing URL fallback still works.
+  await a.go('?pay=1.00&name=Fallback');
+  await settle(a);
+  assert((await a.get()).profiles[0].tx.some(t => t.name === 'Fallback'));
+}));
+
+ui('relay purchases survive lost acknowledgements and failed local saves without duplicates', async () => withRelay(async relay => {
+  const a = await open(state([kid(5000, 5000)]), { allowErrors: true });
+  const pair = await connect(a, relay);
+  await settle(a);
+  await relay.post(pair.sender, { amount: '3', merchant: 'Book' });
+
+  await a.page.evaluate(() => {
+    window.realSet = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === 'pocketpal.v1') throw new Error('QuotaExceededError');
+      return window.realSet.call(this, k, v);
+    };
+  });
+  await a.page.evaluate(() => syncRelay());
+  assert.equal((await relay.queue(pair)).body.purchases.length, 1);
+  assert.equal(await a.page.evaluate(() => P().tx.length), 0);
+  await a.page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
+
+  relay.control.failAck = true;
+  await a.page.evaluate(() => syncRelay());
+  assert.equal((await a.get()).profiles[0].tx.length, 1);
+  assert.equal((await relay.queue(pair)).body.purchases.length, 1);
+
+  // Removing the saved purchase must not make a repeated delivery bring it back.
+  await a.click('go', 'home'); await a.click('go', 'buys');
+  await a.click('undo'); await a.submit();
+  relay.control.failAck = false;
+  await a.page.reload(); await settle(a);
+  assert.equal((await a.get()).profiles[0].tx.length, 0);
+  assert.equal((await relay.queue(pair)).body.purchases.length, 0);
+
+  // Wait until an open dialog closes before applying new purchases.
+  await a.click('go', 'home'); await a.click('addMoney');
+  await relay.post(pair.sender, { amount: '4', merchant: 'Later' });
+  await a.page.evaluate(() => syncRelay());
+  assert.equal((await relay.queue(pair)).body.purchases.length, 1);
+  await a.page.click('#dlg [data-x]');
+  await a.page.waitForFunction(() => P().tx.some(t => t.name === 'Later'));
+  await settle(a);
+
+  const unexpected = a.errors.filter(e => !e.includes(relay.url));
+  assert.deepEqual(unexpected, []);
+}));
+
+ui('disconnecting and erasing remove relay data, including after going offline', async () => withRelay(async relay => {
+  const a = await open(state([kid()]), { allowErrors: true });
+  let pair = await connect(a, relay);
+  await a.click('relayOff'); await a.submit();
+  await a.page.waitForFunction(() => relay.removed.length === 0);
+  assert.equal((await relay.queue(pair)).status, 404);
+
+  pair = await connect(a, relay);
+  await settle(a);
+  relay.control.offline = true;
+  await a.click('reset'); await a.submit();
+  await settle(a);
+  assert.equal(await a.page.evaluate(() => relay.pairs.length), 0);
+  assert.equal(await a.page.evaluate(() => relay.removed.length), 1);
+  relay.control.offline = false;
+  await a.page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await a.page.waitForFunction(() => relay.removed.length === 0);
+  assert.equal((await relay.queue(pair)).status, 404);
+  assert.deepEqual(a.errors.filter(e => !e.includes(relay.url)), []);
+}));
 
 async function main() {
   let failed = 0, passed = 0;

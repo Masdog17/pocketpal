@@ -62,7 +62,8 @@ const JN={savings:'Savings',spending:'Spending'};
 /* older saves had Giving and Investing jars: fold them into Savings */
 function tidy(S){S.profiles.forEach(p=>{['giving','investing'].forEach(o=>{p.jars.savings+=p.jars[o]||0;delete p.jars[o];const a=p.allowance.pct;a.savings+=a[o]||0;delete a[o];
  p.tx.forEach(t=>{if(t.from===o)t.from='savings';if(t.parts&&o in t.parts){t.parts.savings=(t.parts.savings||0)+t.parts[o];delete t.parts[o]}})});delete p.badges.give;
- const a=p.allowance;if(a.freq==='monthly'&&!monthDayOK(a.monthDay))a.monthDay=pd(a.next).getDate()});return S}
+ const a=p.allowance;if(a.freq==='monthly'&&!monthDayOK(a.monthDay))a.monthDay=pd(a.next).getDate();
+ if(p.autoSeen===undefined)p.autoSeen=[];if(p.autoPending===undefined)p.autoPending=[]});return S}
 const CATS=['Games','Toys','Food','Clothes','Sports','Books','School','Other'];
 const uid=()=>Math.random().toString(36).slice(2,10);
 const money=c=>(c<0?'-':'')+'$'+(Math.abs(c)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -192,6 +193,10 @@ function readBackup(text){let raw;try{raw=JSON.parse(text)}catch(e){fail('This f
   unique(p.requests);p.requests.forEach(r=>{check(str(r.name)&&cash(r.price)&&r.price>0&&date(r.date)&&CATS.includes(r.cat)&&typeof r.want==='boolean')});
   check(obj(p.badges));Object.keys(p.badges).forEach(k=>check(date(p.badges[k])));
   check(Number.isSafeInteger(p.waits)&&p.waits>=0);
+  if(has(p,'autoSeen'))check(Array.isArray(p.autoSeen)&&p.autoSeen.every(id));
+  if(has(p,'autoPending')){unique(p.autoPending);p.autoPending.forEach(e=>check(str(e.name)&&cash(e.price)&&e.price>0&&date(e.date)&&CATS.includes(e.cat)&&typeof e.want==='boolean'&&str(e.reason)));}
+  p.tx.forEach(t=>{if(has(t,'autoId'))check(id(t.autoId))});
+  p.requests.forEach(r=>{if(has(r,'autoId'))check(id(r.autoId))});
  });
  tidy(s);
  s.profiles.forEach(p=>{
@@ -255,7 +260,7 @@ const goalCard=(g,full)=>{const done=g.saved>=g.target;return`<div class="${full
 
 const views={
 home(p){const t=total(p),recent=p.tx.filter(x=>x.type==='purchase').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,3),g=p.goals.filter(g=>!g.bought).slice(0,3);
- return`${warnCard()}<div class="card hero"><div class="mut">Total balance</div><div class="big">${money(t)}</div><div class="mut">${t?Math.round(p.jars.savings/t*100):0}% of your money is saved</div></div>
+ return`${warnCard()}${pendingAuto(p)}<div class="card hero"><div class="mut">Total balance</div><div class="big">${money(t)}</div><div class="mut">${t?Math.round(p.jars.savings/t*100):0}% of your money is saved</div></div>
 <div class="grid"><div class="card"><div class="mut">Savings</div><div class="num">${money(p.jars.savings)}</div></div><div class="card"><div class="mut">To spend</div><div class="num">${money(p.jars.spending)}</div></div>
 </div>
 <div class="btns" style="margin:0 0 12px">${btn('addMoney','Add money')}${btn('move','Move','sec')}${btn('resplit','Re-split','sec')}</div>
@@ -266,7 +271,7 @@ buys(p){const all=p.tx.filter(t=>t.type==='purchase'),m=today().slice(0,7);
  const weeks=[5,4,3,2,1,0].map(i=>{const w=weekNo(today())-i;return{l:i?i+'w ago':'Now',v:sum(all.filter(t=>weekNo(t.date)===w))}}),max=Math.max(1,...weeks.map(w=>w.v));
  const wants=sum(all.filter(t=>t.want)),tot=sum(all),cats=CATS.map(c=>[c,sum(all.filter(t=>t.cat===c))]).filter(c=>c[1]).sort((a,b)=>b[1]-a[1]);
  const hist=p.tx.filter(t=>t.type!=='move').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at);
- return`${warnCard()}${btn('buy','+ Add purchase','wide')}<div class="grid" style="margin-top:12px"><div class="card"><div class="mut">This month</div><div class="num">${money(sum(all.filter(t=>t.date.startsWith(m))))}</div></div><div class="card"><div class="mut">All time</div><div class="num">${money(tot)}</div></div></div>
+ return`${warnCard()}${pendingAuto(p)}${btn('buy','+ Add purchase','wide')}<div class="grid" style="margin-top:12px"><div class="card"><div class="mut">This month</div><div class="num">${money(sum(all.filter(t=>t.date.startsWith(m))))}</div></div><div class="card"><div class="mut">All time</div><div class="num">${money(tot)}</div></div></div>
 <div class="card"><h2>Spending by week</h2><svg viewBox="0 0 312 140" width="100%" role="img" aria-label="${weeks.map(w=>w.l+' '+money(w.v)).join(', ')}">${weeks.map((w,i)=>{const h=w.v/max*90,x=i*52+10;return`<rect x="${x}" y="${110-h}" width="32" height="${Math.max(h,2)}" rx="5" fill="#12805c"/><text x="${x+16}" y="128" font-size="11" text-anchor="middle" fill="#62706b">${w.l}</text>${w.v?`<text x="${x+16}" y="${104-h}" font-size="10" text-anchor="middle" fill="#15211d">$${Math.round(w.v/100)}</text>`:''}`}).join('')}</svg>
 ${tot?`<div class="row mut"><span>Needs ${money(tot-wants)}</span><span>Wants ${money(wants)}</span></div>${bar((tot-wants)/tot)}`:''}${cats.map(c=>`<div class="row mut"><span>${c[0]}</span><span>${money(c[1])}</span></div>`).join('')}</div>
 <div class="card"><h2>History</h2>${hist.map(x=>txRow(x,true)).join('')||'<p class="mut">Your purchases and money added will show up here.</p>'}</div>`},
@@ -288,7 +293,7 @@ parent(p){if(!unlocked)return`<div class="card"><h2>Grown-ups only</h2><p class=
 ${btn('adjust','Correct a balance','wide sec')}${btn('newGoal','Help set a goal','wide sec')}</div>${btn('lock','Lock parent area','wide')}`},
 settings(p){return`<div class="card"><h2>Who's using PocketPal?</h2>${S.profiles.map(x=>`<div class="item row"><b>${esc(x.name)}</b>${x.id===p.id?'<span class="tag">Active</span>':btn('switch','Switch','sec',x.id)}</div>`).join('')}${btn('newProfile','+ Add a kid','wide sec')}${btn('rename','Rename '+esc(p.name),'wide sec')}</div>
 <div class="card"><h2>Parent controls</h2>${btn('go','Open parent dashboard','wide','parent')}</div>
-<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you when a purchase uses a big chunk of your spending money or costs more than you have to spend.</p>${alertState()}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div><div class="card"><h2>Backup</h2><p class="mut">Save a copy of every kid's money and history, or bring back a saved copy. Keep the file somewhere private.</p><div class="btns">${btn('exportBackup','Export backup','sec')}${btn('importBackup','Import backup','sec')}</div></div>`}
+${relayCard(p)}<div class="card"><h2>Purchase alerts</h2><p class="mut">PocketPal warns you when a purchase uses a big chunk of your spending money or costs more than you have to spend.</p>${alertState()}</div><div class="card"><h2>Privacy and data</h2><p class="mut">No bank accounts, ads or real money. Use a nickname.</p><p class="mut" id="sync">${syncText()}</p>${btn('reset','Erase all data','wide sec')}</div><div class="card"><h2>Backup</h2><p class="mut">Save a copy of every kid's money and history, or bring back a saved copy. Keep the file somewhere private.</p><div class="btns">${btn('exportBackup','Export backup','sec')}${btn('importBackup','Import backup','sec')}</div></div>`}
 };
 function render(){const p=P(),app=$('#app'),nav=$('#nav');
  if(!p){nav.hidden=true;app.innerHTML=`<div class="card hero" style="margin-top:8vh"><h1>PocketPal</h1><div>Your money. Your goals. Your future.</div></div><div class="card"><form id="start">${field('name','Your nickname','','maxlength="20"')}${amt('start','How much money do you have now?')}<p class="mut" style="margin-top:8px">We'll start with 60% savings and 40% spending. You can change that any time.</p><p class="err" role="alert"></p><button class="wide">Start</button>${btn('demo','Try it with pretend data','wide sec')}</form>${btn('importBackup','Import a backup','wide sec')}</div><p class="mut" id="sync">${syncText()}</p>`;return}
@@ -302,7 +307,7 @@ function demo(){const p=newProfile('Sam',6000,PCT),d=n=>addDays(today(),-n);p.al
  [['Comic book',600,9,'Books',true],['School folder',350,5,'School',false],['Ice cream',400,2,'Food',true]].forEach(([name,price,n,cat,want])=>purchase(p,{name,price,date:d(n),cat,want}));
  S.profiles.push(p);S.active=p.id}
 /* notifications go through the service worker, which is the only way they show on iPhone */
-function notify(title,body){if(!('Notification' in window)||Notification.permission!=='granted')return;const o={body,icon:'icon-192.png',tag:'pocketpal-buy'};
+function notify(title,body){if(deferredNotes){deferredNotes.push([title,body]);return}if(!('Notification' in window)||Notification.permission!=='granted')return;const o={body,icon:'icon-192.png',tag:'pocketpal-buy'};
  const plainNote=()=>{try{new Notification(title,o)}catch(e){}};
  if(navigator.serviceWorker&&navigator.serviceWorker.getRegistration)navigator.serviceWorker.getRegistration().then(r=>r?r.showNotification(title,o):plainNote()).catch(plainNote);else plainNote()}
 /* a purchase the coach would not have said yes to gets a warning */
@@ -310,7 +315,7 @@ function flagBig(v,name,price,p=P()){if(!v||v.level<1)return false;warns[p.id]={
  saveWarns();
  notify('PocketPal: big purchase',name+' cost '+money(price)+'. '+v.why[0]);return true}
 /* a purchase at or above the parent's limit waits for approval */
-function buyOrAsk(p,b){if(S.limit&&b.price>=S.limit&&!unlocked){if(!b.name.trim())fail('What did you buy?');if(b.price>total(p))fail(tooMuch(p));if(b.date>today())fail('Pick today or an earlier date.');p.requests.push({id:uid(),...b});return'Sent to a parent to approve'}const over=b.price-p.jars.spending;let v=null;try{v=coach(p,b.name,b.price,b.want)}catch(e){}purchase(p,b);
+function buyOrAsk(p,b,automatic=false){if(S.limit&&b.price>=S.limit&&(!unlocked||automatic)){if(!b.name.trim())fail('What did you buy?');if(b.price>total(p))fail(tooMuch(p));if(b.date>today())fail('Pick today or an earlier date.');p.requests.push({id:uid(),...b});return'Sent to a parent to approve'}const over=b.price-p.jars.spending;let v=null;try{v=coach(p,b.name,b.price,b.want)}catch(e){}purchase(p,b);
  if(flagBig(v,b.name.trim(),b.price,p))return'⚠ Saved, but that was a big purchase'+(over>0?'. '+money(over)+' came from your other money.':'');
  return over>0?'Saved. '+money(over)+' came from your other money.':'Purchase saved'}
 const buyForm=(v={})=>form('Add a purchase',field('name','Item name',v.name,'maxlength="40"')+amt('price','Price',v.price?plain(v.price):'')+field('date','Date',today(),`type="date" max="${today()}"`)+select('cat','Category',CATS.map(c=>[c,c]),'Other')+select('want','Want or need?',[[1,'Want'],[0,'Need']],v.want===false?0:1),'Save',f=>{const msg=buyOrAsk(P(),{name:f.name,price:cents(f.price),date:f.date,cat:f.cat,want:f.want==='1'});result=null;return msg});
@@ -333,13 +338,167 @@ async function chooseBackup(file){if(!file)return;
    if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');
    const next=JSON.parse(JSON.stringify(data));next.pin=S.pin;next.updatedAt=Date.now();
    try{localStorage.setItem(KEY,JSON.stringify(next))}catch(e){fail('This device could not save the backup. Nothing was changed.')}
-   S=next;localOK=true;tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();
+   S=next;localOK=true;relayEpoch++;for(const pair of [...relay.pairs])if(!S.profiles.some(p=>p.id===pair.profileId))retireRelay(pair);tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();
    try{localStorage.removeItem('pocketpal.auto')}catch(e){}
    return'Backup imported'})}
  catch(e){toast(e.message||'Could not read this backup.')}}
 const backupFile=document.createElement('input');backupFile.type='file';backupFile.accept='.json,application/json';backupFile.id='backupFile';backupFile.hidden=true;document.body.append(backupFile);
 backupFile.addEventListener('change',()=>{const f=backupFile.files[0];backupFile.value='';chooseBackup(f)});
+/* Automatic purchases: the Shortcut sends them to a relay, and this app collects them.
+   Set RELAY_DEFAULT to the deployed relay address to fill it in for everyone. */
+const RELAY_DEFAULT='';
+const RELAY_KEY='pocketpal.relay';
+let relay={pairs:[],removed:[]};
+try{const x=JSON.parse(localStorage.getItem(RELAY_KEY));if(x&&Array.isArray(x.pairs)&&Array.isArray(x.removed))relay=x}catch(e){}
+let relayStatus='',relayBusy=null,relayAgain=false,relayEpoch=0,relayWaiting=false,deferredNotes=null;
+function saveRelay(){try{localStorage.setItem(RELAY_KEY,JSON.stringify(relay));return true}catch(e){return false}}
+function relayAddress(s){let u;try{u=new URL(String(s).trim())}catch(e){fail('Enter the relay address, starting with https://.')}
+ const local=['localhost','127.0.0.1','[::1]'].includes(u.hostname);
+ if(u.protocol!=='https:'&&!(local&&u.protocol==='http:'))fail('The relay address must start with https://.');
+ if(u.username||u.password||u.search||u.hash)fail('Enter just the relay address.');
+ return u.origin+u.pathname.replace(/\/+$/,'')}
+async function relayCall(pair,path,method='GET',body,extra={}){const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),15000);
+ try{const r=await fetch(pair.url+path,{method,headers:{Authorization:'Bearer '+pair.owner,...(body?{'Content-Type':'application/json'}:{}),...extra},
+   ...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal});
+  let data={};try{data=await r.json()}catch(e){}
+  if(!r.ok){const e=new Error(data.error||'The relay could not complete this request.');e.status=r.status;throw e}
+  return data}finally{clearTimeout(timer)}}
+const pairFor=p=>p&&relay.pairs.find(x=>x.profileId===p.id);
+function relayCard(p){const pair=pairFor(p);
+ return `<div class="card"><h2>Automatic purchases</h2><p class="mut">${pair?'Connected for '+esc(p.name)+'. Purchases from the iPhone Shortcut are added when PocketPal opens.':'Connect an iPhone Shortcut to add Wallet purchases automatically for '+esc(p.name)+'.'}</p>
+ <p class="mut">The relay temporarily holds the store, amount and date until PocketPal saves the purchase. It does not receive card numbers or nicknames.</p>
+ ${relayStatus?`<p class="mut" id="relayStatus" role="status">${esc(relayStatus)}</p>`:''}
+ ${pair?btn('relayShow','Show pairing code','wide sec',p.id)+btn('relaySync','Check for purchases','wide sec')+btn('relayOff','Disconnect','wide sec',p.id):btn('relayOn','Connect iPhone','wide sec',p.id)}
+ ${relay.removed.length?'<p class="mut">Some disconnected data still needs to be deleted from the relay. PocketPal will try again when online.</p>':''}</div>`}
+function pendingAuto(p){const list=p.autoPending||[];if(!list.length)return'';
+ return `<div class="card"><h2>Purchases waiting to be saved</h2><p class="mut">These purchases were received, but PocketPal could not take the money out yet. Add money and try again, or remove one if you already recorded it.</p>${list.map(e=>`<div class="item"><b>${esc(e.name)}</b> · ${money(e.price)}<div class="mut">${nice(e.date)} · ${esc(e.reason)}</div><div class="btns">${btn('autoRetry','Try again','',e.id)}${btn('autoDrop','Remove','sec',e.id)}</div></div>`).join('')}</div>`}
+function parentGate(title,fn){if(!S.pin){fn();return}
+ form(title,'<p>Enter the parent PIN to continue.</p>'+pinField(),'Continue',f=>{if(f.pin!==S.pin)fail('Wrong PIN.');$('#dlg').close();setTimeout(fn,0);return false})}
+const randomHex=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(b=>b.toString(16).padStart(2,'0')).join('');
+
+function connectRelay(profileId){const p=S.profiles.find(p=>p.id===profileId);if(!p)return;
+ const previous=relay.pairs[0];
+ form('Connect iPhone',`<p>Purchases sent with this pairing will go to <b>${esc(p.name)}</b>, even if another kid is using PocketPal.</p>`+
+  field('url','Relay address',RELAY_DEFAULT||previous?.url||'','type="url" inputmode="url" placeholder="https://…" required')+
+  field('setup','Relay setup password (only if you set one)','','type="password"')+
+  '<p class="mut">Do this in the PocketPal app on your Home Screen.</p>','Connect',f=>{
+   const url=relayAddress(f.url),id=randomHex(16);
+   const pair={profileId,url,owner:'pp_'+id+'_'+randomHex(16),sender:'pp_'+id+'_'+randomHex(16)};
+   const epoch=relayEpoch;
+   setTimeout(async()=>{try{
+    await relayCall(pair,'/v1/pair','POST',{sender:pair.sender},f.setup?{'X-PocketPal-Setup':f.setup}:{});
+    if(epoch!==relayEpoch||!S.profiles.some(p=>p.id===profileId)||pairFor({id:profileId})){retireRelay(pair);return}
+    relay.pairs.push(pair);
+    if(!saveRelay()){relay.pairs=relay.pairs.filter(x=>x!==pair);retireRelay(pair);fail('This device could not save the connection.')}
+    relayStatus='Connected.';render();if(!$('#dlg').open)showRelay(profileId);
+   }catch(e){toast(e.name==='AbortError'?'The relay took too long. Try again.':e.message||'Could not connect.')}},0);
+   return'Connecting…'});
+}
+function showRelay(profileId){const pair=relay.pairs.find(x=>x.profileId===profileId);if(!pair)return;
+ const d=$('#dlg');if(d.open)d.close();
+ d.innerHTML=`<h2>iPhone pairing code</h2><p class="mut">Keep this code private. It lets your Shortcut send purchases to PocketPal.</p>
+ <label for="relayEndpoint">Shortcut URL</label><input id="relayEndpoint" readonly value="${esc(pair.url+'/v1/purchases')}">
+ ${btn('relayCopy','Copy Shortcut URL','wide sec','relayEndpoint')}
+ <label for="relayCode">Pairing code</label><input id="relayCode" readonly value="${esc(pair.sender)}">
+ ${btn('relayCopy','Copy pairing code','wide sec','relayCode')}
+ <p class="mut" style="margin-top:12px">In Shortcuts, use a Wallet Transaction automation with <b>Get Contents of URL</b>. Choose POST and send JSON with <b>code</b>, <b>amount</b>, <b>merchant</b> and <b>date</b>.</p>
+ ${btn('relayClose','Done','wide')}`;
+ d.showModal()}
+function retireRelay(pair){relay.pairs=relay.pairs.filter(x=>x.owner!==pair.owner);
+ if(!relay.removed.some(x=>x.owner===pair.owner))relay.removed.push({url:pair.url,owner:pair.owner});
+ saveRelay();cleanRelay()}
+let cleaning=false;
+async function cleanRelay(){if(cleaning)return;cleaning=true;
+ try{for(const pair of [...relay.removed]){try{await relayCall(pair,'/v1/pair','DELETE')}catch(e){if(e.status!==404)continue}
+   relay.removed=relay.removed.filter(x=>x.owner!==pair.owner);saveRelay()}
+ }finally{cleaning=false}
+ if(tab==='settings'&&P()&&!$('#dlg').open)render()}
+
+/* Apply a relay entry to the kid it was paired with. Approval always applies to automatic purchases. */
+function applyRelayEntry(p,e){const b={name:e.name,price:e.price,date:e.date,cat:e.cat,want:e.want};
+ if(b.price>total(p)){p.autoPending=p.autoPending||[];p.autoPending.push({id:e.id,...b,reason:'Not enough money in PocketPal.'});return'pending'}
+ const msg=buyOrAsk(p,b,true);
+ if(msg==='Sent to a parent to approve'){p.requests[p.requests.length-1].autoId=e.id;return'request'}
+ p.tx[p.tx.length-1].autoId=e.id;return'saved'}
+function relayEntry(e){if(!e||typeof e!=='object'||typeof e.id!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(e.id)||
+ typeof e.name!=='string'||!e.name.trim()||e.name.length>40||!Number.isSafeInteger(e.price)||e.price<=0||e.price>100000000||
+ !Number.isFinite(e.at)||isNaN(new Date(e.at))||!CATS.includes(e.cat)||typeof e.want!=='boolean')fail('The relay sent a purchase PocketPal could not read.');
+ let date=e.day||ymd(new Date(e.at));
+ if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||isNaN(pd(date))||ymd(pd(date))!==date)fail('The relay sent a purchase with an invalid date.');
+ if(date>today())date=today();
+ return{id:e.id,name:e.name.trim(),price:e.price,date,cat:e.cat,want:e.want}}
+function relayRender(){if($('#dlg').open)return;
+ const c=$('#coachForm'),values=c?[...c.querySelectorAll('input,select')].map(x=>[x.name,x.value]):null;
+ const active=document.activeElement,focus=c&&c.contains(active)?active.name:null;
+ render();
+ if(values&&$('#coachForm')){values.forEach(([n,v])=>{const el=$('#coachForm').elements[n];if(el)el.value=v});if(focus)$('#coachForm').elements[focus]?.focus()}}
+function saveRelayBatch(pair,entries){
+ /* use the latest saved copy, in case another window saved a purchase */
+ try{const latest=JSON.parse(localStorage.getItem(KEY));if(latest&&latest.v===1&&localOK)S=tidy(latest)}catch(e){}
+ const p=S.profiles.find(p=>p.id===pair.profileId);if(!p)fail('The paired kid is no longer on this device.');
+ const before=JSON.stringify(S),warnBefore=Object.assign(Object.create(null),warns),ids=[],counts={saved:0,request:0,pending:0};
+ deferredNotes=[];
+ try{p.autoSeen=p.autoSeen||[];
+  for(const raw of entries){const e=relayEntry(raw);
+   if(!p.autoSeen.includes(e.id)){counts[applyRelayEntry(p,e)]++;p.autoSeen.push(e.id)}
+   ids.push(e.id)}
+  p.autoSeen=p.autoSeen.slice(-2000);
+  if(counts.saved||counts.request||counts.pending){award(p);S.updatedAt=Date.now()}
+  /* acknowledge only after the purchases and their ids are safely stored together */
+  localStorage.setItem(KEY,JSON.stringify(S));localOK=true;
+  const notes=deferredNotes;deferredNotes=null;notes.forEach(n=>notify(...n));
+  if(counts.saved||counts.request||counts.pending){push();relayRender()}
+  return{ids,counts};
+ }catch(e){deferredNotes=null;S=JSON.parse(before);warns=warnBefore;saveWarns();throw e}}
+
+async function syncRelay(manual=false){
+ if(relayBusy){relayAgain=true;return relayBusy}
+ const run=async()=>{
+  if(relay.removed.length)await cleanRelay();
+  if(!relay.pairs.length)return;
+  if($('#dlg').open){relayWaiting=true;return}
+  const epoch=relayEpoch,totalCounts={saved:0,request:0,pending:0};let error='';
+  for(const pair of [...relay.pairs]){
+   try{for(let page=0;page<4;page++){
+    const data=await relayCall(pair,'/v1/purchases');
+    if(epoch!==relayEpoch||!relay.pairs.some(x=>x.owner===pair.owner))return;
+    if(!Array.isArray(data.purchases))fail('The relay sent an unexpected answer.');
+    if(!data.purchases.length)break;
+    if($('#dlg').open){relayWaiting=true;return}
+    const applied=saveRelayBatch(pair,data.purchases);
+    for(const k in totalCounts)totalCounts[k]+=applied.counts[k];
+    await relayCall(pair,'/v1/ack','POST',{ids:applied.ids});
+    if(!data.more)break;
+   }}catch(e){error=e.status?e.message:e.name==='TypeError'||e.name==='AbortError'?'Could not check for purchases. They will stay waiting until PocketPal connects again.':e.message||'Could not check for purchases.'}
+  }
+  relayStatus=error||'Last checked '+new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})+'.';
+  const parts=[];
+  if(totalCounts.saved)parts.push(totalCounts.saved+(totalCounts.saved===1?' purchase added':' purchases added'));
+  if(totalCounts.request)parts.push(totalCounts.request+' waiting for a parent');
+  if(totalCounts.pending)parts.push(totalCounts.pending+' need attention');
+  if(parts.length)toast(parts.join(' · '));else if(manual)toast(error||'No new purchases.');
+  if(tab==='settings')relayRender();
+ };
+ relayBusy=(async()=>{try{if(navigator.locks)await navigator.locks.request('pocketpal-relay',run);else await run()}
+  finally{relayBusy=null;if(relayAgain){relayAgain=false;setTimeout(()=>syncRelay(),0)}}})();
+ return relayBusy;
+}
+function disconnectAllRelay(){relayEpoch++;for(const pair of [...relay.pairs])retireRelay(pair)}
+
 const A={
+relayOn(id){parentGate('Connect iPhone',()=>connectRelay(id))},
+relayShow(id){parentGate('Show pairing code',()=>showRelay(id))},
+relaySync(){syncRelay(true)},
+relayClose(){$('#dlg').close()},
+relayCopy(id){const el=document.getElementById(id);if(!el)return;el.select();
+ const fallback=()=>{try{document.execCommand('copy');toast('Copied')}catch(e){toast('Select the text and copy it.')}};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(el.value).then(()=>toast('Copied'),fallback);else fallback()},
+relayOff(id){parentGate('Disconnect iPhone',()=>form('Disconnect iPhone?','<p>This disconnects automatic purchases for this kid and deletes any purchases still waiting on the relay. Check for purchases first.</p>','Disconnect',()=>{
+ const pair=relay.pairs.find(x=>x.profileId===id);relayEpoch++;if(pair)retireRelay(pair);relayStatus='';return'Disconnected'}))},
+autoRetry(id){act(()=>{const p=P(),e=(p.autoPending||[]).find(x=>x.id===id);if(!e)fail('This purchase is no longer waiting.');
+ if(e.price>total(p))fail(tooMuch(p));p.autoPending=p.autoPending.filter(x=>x!==e);applyRelayEntry(p,e)},'Purchase checked')},
+autoDrop(id){parentGate('Remove waiting purchase',()=>form('Remove this purchase?','<p>Only remove it if you already recorded it or it was a mistake.</p>','Remove',()=>{
+ const p=P();p.autoPending=(p.autoPending||[]).filter(x=>x.id!==id);return'Removed'}))},
 go(id){tab=id;if(id!=='parent'&&id!=='settings')unlocked=false;render();scrollTo(0,0)},
 demo(){act(demo,'Pretend data loaded')},
 addMoney(){form('Add money',amt('a','Amount')+field('n','Where is it from?','Gift','maxlength="30"')+'<p class="mut">It splits using your allowance percentages.</p>','Add',f=>{addMoney(P(),cents(f.a),f.n.trim()||'Money');return'Money added'})},
@@ -368,7 +527,7 @@ dismissWarn(){delete warns[P().id];saveWarns();render()},
 alerts(){if(!('Notification' in window)){toast('Notifications need PocketPal on your Home Screen first');return}
  Notification.requestPermission().then(r=>{render();if(r==='granted'){toast('Notifications on');notify('PocketPal','Purchase alerts are on. You\'ll hear from me if a purchase looks too big.')}else toast('Notifications not allowed')}).catch(()=>toast('Could not turn on notifications'))},
 limit(){form('Approval rule',amt('a','Ask a parent for purchases of this much or more (0 = off)',plain(S.limit)),'Save',f=>{const c=cents(f.a);if(!(c>=0))fail('Enter an amount.');S.limit=c;return'Saved'})},
-approve(id){act(()=>{const p=P(),r=p.requests.find(r=>r.id===id);purchase(p,r);p.requests=p.requests.filter(x=>x!==r)},'Approved')},
+approve(id){act(()=>{const p=P(),r=p.requests.find(r=>r.id===id);purchase(p,r);if(r.autoId)p.tx[p.tx.length-1].autoId=r.autoId;p.requests=p.requests.filter(x=>x!==r)},'Approved')},
 decline(id){act(()=>{P().requests=P().requests.filter(r=>r.id!==id)},'Declined')},
 verify(id){act(()=>{P().tx.find(t=>t.id===id).verified=true},'Verified')},
 adjust(){form('Correct a balance',select('j','Jar',jarOpts(),'spending')+amt('a','It should be'),'Save',f=>{const p=P(),c=cents(f.a);if(!(c>=0))fail('Enter an amount.');if(f.j==='savings')keepGoals(p,c);log(p,{type:'move',amt:c,name:'Parent set '+JN[f.j]});p.jars[f.j]=c;return'Balance corrected'})},
@@ -378,7 +537,7 @@ rename(){form('Rename',field('name','Nickname',P().name,'maxlength="20"'),'Save'
 exportBackup(){if(!S.pin){downloadBackup();toast('Backup saved');return}
  form('Export backup','<p>Enter the parent PIN to save a backup.</p>'+pinField(),'Export',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');downloadBackup();return'Backup saved'})},
 importBackup(){backupFile.click()},
-reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S=blank();tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();try{localStorage.removeItem('pocketpal.auto')}catch(e){}return'Erased'})}
+reset(){form('Erase everything?',`<p>This deletes every profile and can't be undone.</p>${S.pin?field('pin','Parent PIN','','type="password" inputmode="numeric"'):''}`,'Erase',f=>{if(S.pin&&f.pin!==S.pin)fail('Wrong PIN.');S=blank();disconnectAllRelay();relayStatus='';tab='home';result=null;unlocked=false;warns=Object.create(null);saveWarns();try{localStorage.removeItem('pocketpal.auto')}catch(e){}return'Erased'})}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.id)});
 document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!=='coachForm')return;e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
@@ -407,4 +566,11 @@ document.addEventListener('submit',e=>{const id=e.target.id;if(id!=='start'&&id!
  else toast('Auto-added: '+name+' \u2212'+money(price))})();
 render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+window.addEventListener('focus',()=>syncRelay());
+window.addEventListener('online',()=>syncRelay());
+window.addEventListener('pageshow',e=>{if(e.persisted)syncRelay()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncRelay()});
+$('#dlg').addEventListener('close',()=>{if(relayWaiting){relayWaiting=false;setTimeout(()=>syncRelay(),0)}});
+setInterval(()=>{if(document.visibilityState==='visible'&&(relay.pairs.length||relay.removed.length))syncRelay()},60000);
+syncRelay();
 </script></body></html>
