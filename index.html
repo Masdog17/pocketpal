@@ -392,7 +392,7 @@ function connectRelay(profileId){const p=S.profiles.find(p=>p.id===profileId);if
     if(epoch!==relayEpoch||!S.profiles.some(p=>p.id===profileId)||pairFor({id:profileId})){retireRelay(pair);return}
     relay.pairs.push(pair);
     if(!saveRelay()){relay.pairs=relay.pairs.filter(x=>x!==pair);retireRelay(pair);fail('This device could not save the connection.')}
-    relayStatus='Connected.';render();if(!$('#dlg').open)showRelay(profileId);
+    relayStatus='Connected.';render();toast('iPhone connected');if(!$('#dlg').open)showRelay(profileId);
    }catch(e){toast(e.name==='AbortError'?'The relay took too long. Try again.':e.message||'Could not connect.')}},0);
    return'Connecting…'});
 }
